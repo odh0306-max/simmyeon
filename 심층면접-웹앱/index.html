@@ -139,7 +139,7 @@ header{background:var(--band);color:var(--ink);border-radius:0 0 28px 28px}
 .phase{background:var(--paper);color:var(--brand);font-size:15px;padding:6px 14px}
 .time{background:var(--paper);color:var(--ink);padding:6px 16px;border-radius:999px;font-size:32px;box-shadow:var(--sh)}
 .time.low{color:var(--bad)}
-#skip{background:var(--paper)!important;color:var(--ink)!important;border-color:var(--line)!important}
+#skip,#pauseBtn,#quitBtn{background:var(--paper)!important;color:var(--ink)!important;border-color:var(--line)!important}
 .bar{background:transparent;margin:0 28px;height:8px;border-radius:99px;overflow:hidden}.bar i{background:var(--brand);border-radius:99px}
 .paper{background:var(--paper);border:2px solid var(--line);border-radius:28px;box-shadow:var(--sh);font-family:"Gowun Dodum",sans-serif}
 .paper h2{font-size:22px;color:var(--brand)}
@@ -183,6 +183,8 @@ header{background:var(--band);color:var(--ink);border-radius:0 0 28px 28px}
 #vExam,#padWrap,.pad,.tools{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #vExam textarea,#vExam input{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 body.drawing{-webkit-user-select:none;user-select:none}
+.pauseov{position:fixed;inset:0;z-index:50;background:rgba(20,24,40,.97);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:grid;place-items:center;padding:20px}
+.pauseov>div{background:var(--bg,#fffdf8);border-radius:28px;padding:28px 32px;text-align:center;max-width:420px;width:100%}
 #memo{min-height:clamp(360px,calc(100vh - 220px),1400px)}
 body.padBig{overflow:hidden}
 body.padBig #memoWrap{position:fixed;inset:0;z-index:40;background:#fffdf8;padding:10px 14px;overflow:auto}
@@ -395,10 +397,13 @@ button.pri{border-radius:999px}
     <div class="sp"></div>
     <div class="aistat wait" id="aiStat"><i></i><span id="aiTxt">AI 연결 확인 중…</span><button id="aiTest" class="hide">연결 확인</button></div>
     <div class="clock hide" id="clock"><span class="phase" id="phase">구상</span><span class="time" id="time">10:00</span>
+      <button id="pauseBtn" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.4)">⏸ 일시정지</button>
+      <button id="quitBtn" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.4)">나가기</button>
       <button id="skip" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.4)">다음 단계</button></div>
   </div>
   <div class="bar"><i id="barI"></i></div>
 </header>
+<div id="pauseOv" class="pauseov hide"><div><h2 style="margin:0 0 6px">일시정지</h2><p class="note" style="margin:0 0 4px" id="pausePh"></p><p style="font-size:34px;font-weight:800;margin:4px 0 18px" id="pauseLeft"></p><div class="row" style="justify-content:center;gap:10px"><button class="pri" id="resumeBtn">▶ 계속하기</button><button id="quitBtn2">그만두고 나가기</button></div><p class="note" style="margin-top:14px">멈춘 동안은 시간이 흐르지 않고, 문제도 가려집니다.</p></div></div>
 
 <main class="wrap">
   <!-- 시작 -->
@@ -523,7 +528,7 @@ button.pri{border-radius:999px}
     <div class="interim" id="cInterim"></div>
     <textarea id="cAns" rows="8" placeholder="받아쓴 답변 · 태블릿으로 바로 전송됩니다"></textarea>
     <div class="stats" id="cStats"></div>
-    <div class="row" style="justify-content:center;margin-top:14px"><button id="cPrev">◀ 이전 문항</button><button id="cNext">다음 문항 ▶</button><button class="pri" id="cEnd">답변 종료</button></div>
+    <div class="row" style="justify-content:center;margin-top:14px"><button id="cPrev">◀ 이전 문항</button><button id="cNext">다음 문항 ▶</button><button id="cPause">⏸ 일시정지</button><button class="pri" id="cEnd">답변 종료</button></div>
     <div class="cvid">
       <div class="seg" style="justify-content:center"><button data-kind="video" class="on">영상</button><button data-kind="audio">음성</button></div>
       <p class="note" id="cVidHint">답변 시간이 시작되면 아래 버튼으로 녹화하세요. 앞 10분만 채점해 태블릿으로 보냅니다.</p>
@@ -702,8 +707,26 @@ function startPhase(p){
   if(p==="prep"){strokes=[];memoMode(false);requestAnimationFrame(sizePad)}
   if(p==="ans"&&!(P&&P.role==="host"&&P.peer))judgesOn();else judgesOff();renderTabs();renderPaper();clearInterval(tick);tick=setInterval(upd,250);upd();hostSync();
 }
+function fmtT(v){return String(Math.floor(v/60)).padStart(2,"0")+":"+String(Math.floor(v%60)).padStart(2,"0")}
+function pauseExam(){if(!S||S.paused||!["prep","ans"].includes(S.phase))return;S.paused=Date.now();clearInterval(tick);
+  S.wasRec=!!(recOn&&dict);if(S.wasRec)dict.stop().catch(()=>{});
+  try{camRec&&camRec.state==="recording"&&camRec.pause()}catch(_){}judgesOff();
+  const el=(S.paused-S.phaseStart)/1000,left=S.mode==="free"?el:Math.max(0,600-el);
+  $("pausePh").textContent=S.phase==="prep"?"구상 시간":"평가 시간";$("pauseLeft").textContent=(S.mode==="free"?"+":"")+fmtT(left);
+  $("pauseOv").classList.remove("hide");document.body.classList.remove("padBig");hostSync()}
+function resumeExam(){if(!S||!S.paused)return;const d=Date.now()-S.paused;S.phaseStart+=d;S.t0+=d;if(S.ansStart)S.ansStart+=d;S.paused=0;
+  try{camRec&&camRec.state==="paused"&&camRec.resume()}catch(_){}
+  if(S.phase==="ans"&&!(P&&P.role==="host"&&P.peer))judgesOn();
+  if(S.wasRec&&dict)dict.start().catch(()=>{});S.wasRec=false;
+  $("pauseOv").classList.add("hide");clearInterval(tick);tick=setInterval(upd,250);upd();hostSync();if(S.phase==="prep")requestAnimationFrame(sizePad)}
+function quitExam(){if(!S||S.phase==="done")return;ask("시험을 그만둘까요?","채점하지 않고 처음 화면으로 돌아갑니다. 쓴 답변과 구상지는 저장되지 않아요.",()=>{
+  clearInterval(tick);judgesOff();if(recOn&&dict)dict.stop().catch(()=>{});camStop();
+  S=null;$("pauseOv").classList.add("hide");$("clock").classList.add("hide");$("barI").style.width="0";document.body.classList.remove("padBig");
+  if(P&&P.role==="host")try{P.g.emit("state",{phase:"wait",free:false,left:0,cur:0,titles:[],qs:[]})}catch(e){}
+  show("vStart")})}
+$("pauseBtn").onclick=pauseExam;$("resumeBtn").onclick=resumeExam;$("quitBtn").onclick=quitExam;$("quitBtn2").onclick=quitExam;
 function upd(){if(P&&P.role==="host"&&Date.now()-lastSync>3000)hostSync();
-  if(!S)return;const lim=600,el=(Date.now()-S.phaseStart)/1000;
+  if(!S||S.paused)return;const lim=600,el=(Date.now()-S.phaseStart)/1000;
   const free=S.mode==="free";const left=free?el:Math.max(0,lim-el);
   const m=Math.floor(left/60),s=Math.floor(left%60);
   $("time").textContent=(free?"+":"")+String(m).padStart(2,"0")+":"+String(s).padStart(2,"0");
@@ -1172,6 +1195,7 @@ async function joinPair(role,code){
       g.on("partial",d=>{if(S&&S.phase==="ans")$("interim").textContent=str(d&&d.text,500)});
       g.on("go",d=>{const i=num(d&&d.i);if(S&&S.phase==="ans"&&i>=0&&i<S.qs.length)selectQ(i)});
       g.on("finish",()=>{if(S&&S.phase==="ans")finish()});
+      g.on("pause",()=>{if(S&&S.paused)resumeExam();else pauseExam()});
       g.on("hello",()=>{if(P)P.full=true;hostSync()});
       g.on("att",d=>{if(!d||!d.r||typeof d.r!=="object")return;const r=d.r,src=r.kind==="voice"?VOICE:ATT,clean={kind:r.kind==="voice"?"voice":"video",scores:{},comments:{},good:(Array.isArray(r.good)?r.good:[]).slice(0,4).map(x=>str(x,300)),fix:(Array.isArray(r.fix)?r.fix:[]).slice(0,4).map(x=>str(x,300)),overall:str(r.overall,600)};
         for(const[k]of src){clean.scores[k]=num(r.scores&&r.scores[k]);clean.comments[k]=str(r.comments&&r.comments[k],300)}
@@ -1198,8 +1222,8 @@ $("pLeave").onclick=()=>{try{P&&P.g.leave&&P.g.leave()}catch(e){}P=null;pairUI()
 
 /* 태블릿 → 녹음 기기: 항상 전체 상태를 보냄 */
 function hostSync(){if(!P||P.role!=="host"||!S)return;lastSync=Date.now();
-  const el=(Date.now()-S.phaseStart)/1000,free=S.mode==="free";
-  const o={phase:S.phase,free,left:free?el:Math.max(0,600-el),cur:S.cur,titles:S.qs.map(q=>q.title),qs:S.qs.map(q=>q.q.question||"")};
+  const el=((S.paused||Date.now())-S.phaseStart)/1000,free=S.mode==="free";
+  const o={phase:S.phase,paused:!!S.paused,free,left:free?el:Math.max(0,600-el),cur:S.cur,titles:S.qs.map(q=>q.title),qs:S.qs.map(q=>q.q.question||"")};
   if(P.full){o.answers=S.qs.map(q=>q.ans);o.talk=S.qs.map(q=>q.talk);P.full=false}
   try{P.g.emit("state",o)}catch(e){}}
 function hostDone(){if(P&&P.role==="host")try{P.g.emit("done",{})}catch(e){}}
@@ -1213,7 +1237,7 @@ function showMic(){const card=$("vMic").querySelector(".card");card.insertBefore
   clearInterval(cTick);cTick=setInterval(cClock,250);cRender()}
 function cOnState(d){if(!d||typeof d!=="object")return;
   const prevPhase=C.phase;setTimeout(()=>cPhaseFx(prevPhase),0);
-  C.phase=["prep","ans","done"].includes(d.phase)?d.phase:"wait";C.free=!!d.free;C.left=num(d.left);C.at=Date.now();C.cur=num(d.cur);
+  const wasP=C.paused;C.paused=!!d.paused;C.phase=["prep","ans","done"].includes(d.phase)?d.phase:"wait";if(wasP!==C.paused)setTimeout(()=>cPauseFx(C.paused),0);C.free=!!d.free;C.left=num(d.left);C.at=Date.now();C.cur=num(d.cur);
   C.titles=Array.isArray(d.titles)?d.titles.map(x=>str(x,40)):[];C.qs=Array.isArray(d.qs)?d.qs.map(x=>str(x,1000)):[];
   // 녹음 기기에 아직 없는 답변만 받아옴(새 세트면 초기화)
   if(Array.isArray(d.answers)&&(prevPhase==="wait"||C.answers.length!==C.titles.length)){C.answers=d.answers.map(x=>str(x,20000));C.talk=(Array.isArray(d.talk)?d.talk:[]).map(num);cDone=false}
@@ -1221,13 +1245,13 @@ function cOnState(d){if(!d||typeof d!=="object")return;
   if(C.phase==="prep"){C.answers=C.titles.map(()=>"");C.talk=C.titles.map(()=>0);cDone=false}
   cRender()}
 function cClock(){if(C.phase==="wait"){$("cTime").textContent="--:--";return}
-  const el=(Date.now()-C.at)/1000,v=C.free?C.left+el:Math.max(0,C.left-el);
+  const el=C.paused?0:(Date.now()-C.at)/1000,v=C.free?C.left+el:Math.max(0,C.left-el);
   $("cTime").textContent=(C.free?"+":"")+String(Math.floor(v/60)).padStart(2,"0")+":"+String(Math.floor(v%60)).padStart(2,"0");
   $("cTime").classList.toggle("low",!C.free&&v<=60&&C.phase!=="done");
   if(C.phase==="ans")cStats()}
 function cRender(){
   const ph={wait:"태블릿에서 시작을 누르면 여기 타이머가 나옵니다",prep:"구상 시간 · 태블릿에서 문제를 보고 메모하세요",ans:"답변 시간 · 녹음을 켜고 답하세요",done:"채점 완료 · 결과는 태블릿에서 확인하세요"};
-  $("cPhase").textContent=cDone?ph.done:ph[C.phase];
+  $("cPhase").textContent=cDone?ph.done:C.paused?"일시정지 중 · 계속하려면 ▶ 계속하기를 누르세요":ph[C.phase];$("cPause").textContent=C.paused?"▶ 계속하기":"⏸ 일시정지";$("cPause").classList.toggle("hide",!["prep","ans"].includes(C.phase)||cDone);
   const ans=C.phase==="ans"&&!cDone;
   $("cTabs").innerHTML=C.titles.map((t,i)=>`<button data-i="${i}" class="${i===C.cur?"on":""}" ${ans?"":"disabled"}><span class="n">${(C.answers[i]||"").replace(/\s/g,"").length}자</span>${esc(t)}</button>`).join("");
   for(const b of $("cTabs").querySelectorAll("button"))b.onclick=()=>cGo(+b.dataset.i);
@@ -1253,9 +1277,14 @@ $("cPrev").onclick=()=>cGo(C.cur-1);$("cNext").onclick=()=>cGo(C.cur+1);
 $("cEnd").onclick=()=>ask("답변을 종료할까요?","태블릿에서 채점을 시작합니다.",()=>{if(cRec&&dict)dict.stop().catch(()=>{});cSendNow();camFinishMic();setTimeout(()=>{try{P&&P.g.emit("finish",{})}catch(e){}},300)});
 $("cVidIn").onchange=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;e.target.value="";
   analyzeMedia(f).then(micSendAtt)};
+let cWasRec=false;
+function cPauseFx(p){if(p){cWasRec=!!(cRec&&dict);if(cWasRec)dict.stop().catch(()=>{});try{camRec&&camRec.state==="recording"&&camRec.pause()}catch(_){}judgesOff()}
+  else{try{camRec&&camRec.state==="paused"&&camRec.resume()}catch(_){}if(C.phase==="ans"&&!cDone)judgesOn();if(cWasRec&&dict)dict.start().catch(()=>{});cWasRec=false}cRender()}
+$("cPause").onclick=()=>{try{P&&P.g.emit("pause",{})}catch(e){}};
 function cPhaseFx(prev){const now=C.phase==="ans"&&!cDone;
   if(now&&prev!=="ans"){judgesOn();if(!$("camBox").classList.contains("hide")){if(camStream)camStart();else camOn()}}
-  if(!now&&prev==="ans"){judgesOff();camFinishMic()}}
+  if(!now&&prev==="ans"){judgesOff();if(C.phase==="wait"){camOff()}else camFinishMic()}
+  if(C.phase==="wait"&&prev!=="wait"){if(cRec&&dict)dict.stop().catch(()=>{});cDone=false;C.paused=false;cRender()}}
 function micSendAtt(x){if(!x)return;renderAtt(x.r,x.dur);let s=0;for(const k in x.r.scores)s+=num(x.r.scores[k]);
   try{P&&P.g.emit("att",{r:x.r,dur:x.dur})}catch(_){}$("cVidMsg").textContent=`${x.r.kind==="voice"?"음성 태도":"태도"} ${Math.round(s)}점 · 태블릿으로 보냈습니다`}
 let camFin=false;
