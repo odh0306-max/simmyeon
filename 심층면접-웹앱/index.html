@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#1b2559"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="icon-192.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="심층면접">
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#1b2559"><link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="icon-192.png"><meta name="apple-mobile-web-app-title" content="심층면접">
 <title>심층면접 실전 모의고사</title>
 <meta name="claude:search" content="초등 임용 2차 교직적성 심층면접 연습 앱. 구상형 1문항과 즉답형 2문항을 자동 생성하고, 구상 10분과 평가 10분 타이머로 실전처럼 진행한다. 말한 답변을 음성 받아쓰기로 기록해 요구사항 충족, 근거, 구체성, 구조, 전문성 기준으로 채점하고 예시 답안을 보여준다. 답변 영상을 올리면 시선, 표정, 자세, 손동작 등 면접 태도를, 음성을 올리면 말 이어가기, 멈춤, 목소리 안정감, 말 빠르기를 채점한다. 태블릿과 노트북·휴대폰을 연결해 나눠 쓸 수 있다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -408,7 +408,7 @@ button.pri{border-radius:999px}
 <main class="wrap">
   <!-- 시작 -->
   <section id="vStart">
-    <div id="inappWarn" class="card hide" style="border:2px solid #e53935"><b>앱 안 브라우저로 열려 있어요</b><p class="note" style="margin:6px 0 10px">카카오톡·네이버 같은 앱 안에서는 마이크·카메라·받아쓰기가 막혀 아무것도 안 될 수 있어요. Chrome이나 Safari로 열어 주세요.</p><div class="row" style="gap:8px"><button class="pri" id="inappOpen">브라우저로 열기</button><button id="inappCopy">주소 복사</button></div></div>
+    <div id="inappWarn" class="card hide" style="border:2px solid #e53935"><b id="inappT">앱 안 브라우저로 열려 있어요</b><p class="note" style="margin:6px 0 10px" id="inappB">카카오톡·네이버 같은 앱 안에서는 마이크·카메라·받아쓰기가 막혀 아무것도 안 될 수 있어요. Chrome이나 Safari로 열어 주세요.</p><div class="row" style="gap:8px"><button class="pri" id="inappOpen">브라우저로 열기</button><button id="inappCopy">주소 복사</button></div></div>
     <div class="card hero2">
       <span class="kick">초등 임용 2차 · 교직적성 심층면접</span>
       <h2 class="ht">오늘의 모의 면접</h2>
@@ -608,7 +608,7 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-const APP_VER="17";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+const APP_VER="18";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
 function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
@@ -1233,7 +1233,13 @@ $("pJoin").onclick=()=>{const c=pc();if(!c)return;
     if(!$("camBox").classList.contains("hide")&&!camStream)camOn()}
   joinPair(joinRole,c)};
 /* 앱 안 브라우저(카카오톡 등) 안내 */
-(()=>{const ua=navigator.userAgent||"";if(!/KAKAOTALK|NAVER\(inapp|DaumApps|Instagram|FBAN|FBAV|Line\/|everytimeApp|Whale\/.*inapp|; wv\)/i.test(ua))return;
+(()=>{const ua=navigator.userAgent||"",ios=/iPad|iPhone|iPod/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1);
+  const solo=navigator.standalone===true||(window.matchMedia&&matchMedia("(display-mode: standalone)").matches);
+  if(ios&&solo){$("inappWarn").classList.remove("hide");$("inappT").textContent="홈 화면 앱 모드로 열려 있어요";
+    $("inappB").textContent="아이패드·아이폰의 홈 화면 앱 모드에서는 받아쓰기와 카메라가 막혀요. 홈 화면 아이콘을 길게 눌러 삭제한 뒤 크롬(또는 Safari)에서 다시 [홈 화면에 추가]하면, 이제부터는 아이콘을 눌러도 일반 브라우저 창으로 열려 잘 돼요.";
+    $("inappOpen").classList.add("hide");const url=location.href.split("#")[0];
+    $("inappCopy").onclick=()=>{(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>$("inappCopy").textContent="복사됨 ✓ · 브라우저 주소창에 붙여 넣으세요",()=>prompt("주소를 복사하세요",url))};return}
+  if(!/KAKAOTALK|NAVER\(inapp|DaumApps|Instagram|FBAN|FBAV|Line\/|everytimeApp|Whale\/.*inapp|; wv\)/i.test(ua))return;
   $("inappWarn").classList.remove("hide");const url=location.href,android=/Android/i.test(ua);
   $("inappOpen").onclick=()=>{if(/KAKAOTALK/i.test(ua))location.href="kakaotalk://web/openExternal?url="+encodeURIComponent(url);
     else if(android)location.href="intent://"+url.replace(/^https?:\/\//,"")+"#Intent;scheme=https;package=com.android.chrome;end";
