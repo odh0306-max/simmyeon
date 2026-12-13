@@ -689,9 +689,9 @@ function startPhase(p){
   $("skip").textContent=p==="prep"?"구상 끝내고 답변 시작":"답변 종료";
   $("memoWrap").classList.toggle("hide",p!=="prep");$("ansWrap").classList.toggle("hide",p==="prep");
   if(p==="ans"){S.prepUsed=(Date.now()-S.t0)/1000;const img=padImage();$("memoImg").classList.toggle("hide",!img);if(img)$("memoImg").src=img;
-    $("memoView").textContent=S.memo||(img?"":"(구상지에 쓴 내용이 없습니다)");S.ansStart=Date.now();if(camStream)camStart();else if(!$("camBox").classList.contains("hide"))camOn()}
+    $("memoView").textContent=S.memo||(img?"":"(구상지에 쓴 내용이 없습니다)");S.ansStart=Date.now();if(!(P&&P.role==="host"&&P.peer)){if(camStream)camStart();else if(!$("camBox").classList.contains("hide"))camOn()}}
   if(p==="prep"){strokes=[];memoMode(false);requestAnimationFrame(sizePad)}
-  if(p==="ans")judgesOn();else judgesOff();renderTabs();renderPaper();clearInterval(tick);tick=setInterval(upd,250);upd();hostSync();
+  if(p==="ans"&&!(P&&P.role==="host"&&P.peer))judgesOn();else judgesOff();renderTabs();renderPaper();clearInterval(tick);tick=setInterval(upd,250);upd();hostSync();
 }
 function upd(){if(P&&P.role==="host"&&Date.now()-lastSync>3000)hostSync();
   if(!S)return;const lim=600,el=(Date.now()-S.phaseStart)/1000;
@@ -987,7 +987,7 @@ async function analyzeVideo(f){
     const dur=Math.min(full,LIM),N=8,shots=[];
     for(let i=0;i<N;i++){await seek(v,dur*(i+.5)/N);shots.push(await grab(v))}
     $("frames").innerHTML="";for(const s of shots){const im=document.createElement("img");im.src=s.url;im.alt="영상 장면";$("frames").appendChild(im)}
-    if(!(await getSample())){say("AI 연결이 안 되어 태도 채점을 할 수 없습니다 · claude.ai에서 열어 주세요");return null}
+    if(!(await getSample())){say("AI 연결이 안 되어 태도 채점을 할 수 없습니다 · "+(STANDALONE?"이 기기 첫 화면에서 API 키를 넣어 주세요":"claude.ai에서 열어 주세요"));return null}
     let lim=null;try{lim=await sample.limits()}catch(_){}
     if(lim&&!lim.images){say("이 환경에서는 사진 분석을 쓸 수 없습니다");return null}
     say("태도를 채점하는 중…");
@@ -1034,11 +1034,12 @@ async function analyzeAudio(f){
 }
 /* 페이지 안 카메라: claude.ai 밖(웹앱)에서 열면 작동. 답변 10분 시작에 녹화, 끝나는 순간 정지 */
 let camStream=null,camRec=null,camChunks=[],camBlob=null,camDone=null;
-async function camOn(){
+async function camOn(){if(P&&P.role==="host"&&P.peer){$("camState").textContent="녹화는 받아쓰기+촬영 기기에서 합니다";return}
   try{camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:640},height:{ideal:480}},audio:$("camAud").checked})}
   catch(e){camStream=null;$("camState").textContent=e&&e.name==="NotAllowedError"?"카메라가 허용되지 않았습니다":"카메라를 켤 수 없습니다";return}
   $("camBtn").textContent="카메라 끄기";
-  $("camState").textContent=S&&S.phase==="ans"?"녹화 중":"준비됨 · 답변 시작과 함께 자동 녹화";if(S&&S.phase==="ans")camStart()}
+  $("camState").textContent=camAns()?"녹화 중":"준비됨 · 답변 시작과 함께 자동 녹화";if(camAns())camStart()}
+function camAns(){return P&&P.role!=="host"?C.phase==="ans"&&!cDone:!!(S&&S.phase==="ans")}
 function camOff(){camStop();if(camStream)camStream.getTracks().forEach(t=>t.stop());camStream=null;$("camV").srcObject=null;$("camV").classList.add("hide");$("camBtn").textContent="카메라 켜기";$("camState").textContent="카메라 꺼짐"}
 function camStart(){if(!camStream||camRec||typeof MediaRecorder==="undefined")return;camChunks=[];camBlob=null;
   const type=["video/webm;codecs=vp9","video/webm;codecs=vp8","video/webm","video/mp4"].find(x=>MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(x));
@@ -1187,11 +1188,13 @@ function hostDone(){if(P&&P.role==="host")try{P.g.emit("done",{})}catch(e){}}
 
 /* 녹음 기기 */
 let C={phase:"wait",left:0,free:false,at:0,cur:0,titles:[],qs:[],answers:[],talk:[]},cDone=false,cRec=false,cRecAt=0,cTick=null,cPartT=0;
-function showMic(){document.querySelector("main").classList.add("hide");$("vMic").classList.remove("hide");$("clock").classList.add("hide");$("vMic").classList.toggle("camonly",P&&P.role==="cam");
+function showMic(){const card=$("vMic").querySelector(".card");card.insertBefore($("judgeBar"),card.firstChild);card.insertBefore($("camBox"),card.querySelector(".cvid"));
+  if(!$("camBox").classList.contains("hide"))$("cVidHint").textContent="카메라를 켜 두면 답변 시간이 시작될 때 자동으로 녹화하고, 답변이 끝나면 앞 10분을 채점해 태블릿으로 보냅니다. 미리 찍은 영상을 올려도 돼요.";
+  document.querySelector("main").classList.add("hide");$("vMic").classList.remove("hide");$("clock").classList.add("hide");$("vMic").classList.toggle("camonly",P&&P.role==="cam");
   if(!dict){$("cMic").textContent="받아쓰기 사용 불가 · 직접 입력";}
   clearInterval(cTick);cTick=setInterval(cClock,250);cRender()}
 function cOnState(d){if(!d||typeof d!=="object")return;
-  const prevPhase=C.phase;
+  const prevPhase=C.phase;setTimeout(()=>cPhaseFx(prevPhase),0);
   C.phase=["prep","ans","done"].includes(d.phase)?d.phase:"wait";C.free=!!d.free;C.left=num(d.left);C.at=Date.now();C.cur=num(d.cur);
   C.titles=Array.isArray(d.titles)?d.titles.map(x=>str(x,40)):[];C.qs=Array.isArray(d.qs)?d.qs.map(x=>str(x,1000)):[];
   // 녹음 기기에 아직 없는 답변만 받아옴(새 세트면 초기화)
@@ -1229,10 +1232,17 @@ function cGo(i){if(i<0||i>=C.titles.length||C.phase!=="ans")return;if(cRec){C.ta
 $("cMic").onclick=()=>{if(!dict)return;if(cRec){dict.stop().catch(()=>{});return}dict.start().catch(e=>{$("cInterim").textContent=(e&&e.code)==="not_granted"?"마이크 사용이 거부되었습니다. 직접 입력해 주세요.":"녹음을 시작하지 못했습니다. 다시 눌러 보세요."})};
 $("cAns").oninput=e=>{C.answers[C.cur]=e.target.value;cSend();cStats()};
 $("cPrev").onclick=()=>cGo(C.cur-1);$("cNext").onclick=()=>cGo(C.cur+1);
-$("cEnd").onclick=()=>ask("답변을 종료할까요?","태블릿에서 채점을 시작합니다.",()=>{if(cRec&&dict)dict.stop().catch(()=>{});cSendNow();setTimeout(()=>{try{P&&P.g.emit("finish",{})}catch(e){}},300)});
+$("cEnd").onclick=()=>ask("답변을 종료할까요?","태블릿에서 채점을 시작합니다.",()=>{if(cRec&&dict)dict.stop().catch(()=>{});cSendNow();camFinishMic();setTimeout(()=>{try{P&&P.g.emit("finish",{})}catch(e){}},300)});
 $("cVidIn").onchange=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;e.target.value="";
-  analyzeMedia(f).then(x=>{if(!x)return;renderAtt(x.r,x.dur);let s=0;for(const k in x.r.scores)s+=num(x.r.scores[k]);
-    try{P&&P.g.emit("att",{r:x.r,dur:x.dur})}catch(_){}$("cVidMsg").textContent=`${x.r.kind==="voice"?"음성 태도":"태도"} ${Math.round(s)}점 · 태블릿으로 보냈습니다`})};
+  analyzeMedia(f).then(micSendAtt)};
+function cPhaseFx(prev){const now=C.phase==="ans"&&!cDone;
+  if(now&&prev!=="ans"){judgesOn();if(!$("camBox").classList.contains("hide")){if(camStream)camStart();else camOn()}}
+  if(!now&&prev==="ans"){judgesOff();camFinishMic()}}
+function micSendAtt(x){if(!x)return;renderAtt(x.r,x.dur);let s=0;for(const k in x.r.scores)s+=num(x.r.scores[k]);
+  try{P&&P.g.emit("att",{r:x.r,dur:x.dur})}catch(_){}$("cVidMsg").textContent=`${x.r.kind==="voice"?"음성 태도":"태도"} ${Math.round(s)}점 · 태블릿으로 보냈습니다`}
+let camFin=false;
+async function camFinishMic(){if(!camRec||camFin)return;camFin=true;judgesOff();const vb=await camStop();camOff();camFin=false;
+  if(vb&&vb.size>1000){$("cVidMsg").textContent="녹화한 영상을 채점하는 중…";micSendAtt(await analyzeVideo(vb))}}
 /* 채점 결과를 인덱스 탭으로 나눠 한 장씩 보기 */
 let rItems=[];
 function resultTabs(){
