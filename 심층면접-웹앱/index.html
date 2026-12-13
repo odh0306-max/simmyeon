@@ -593,7 +593,8 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-function claudeReady(ms){return new Promise(ok=>{const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
+const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
 const ERRK={bad_key:"API 키가 올바르지 않습니다",network:"Anthropic 서버에 연결하지 못했습니다",not_granted:"Claude 사용을 허용하지 않았습니다",rate_limited:"요청이 많아 잠시 쉬는 중입니다",policy:"정책상 거절되었습니다"};
@@ -1087,19 +1088,64 @@ function renderHist(){const h=store.get("sim-hist",[]);if(!h.length)return;
 let P=null,lastSync=0,roomNS=null;
 const str=(v,n)=>typeof v==="string"?v.slice(0,n):"";
 const num=v=>Number.isFinite(+v)?+v:0;
-async function getRoom(){if(roomNS)return roomNS;try{roomNS=await window.claude?.use("room")}catch(e){roomNS=null}return roomNS}
+/* claude.ai 밖(웹앱)에서는 PeerJS로 두 기기를 직접 연결 — room과 같은 모양(join/presence/onPeers/on/emit/leave) */
+let peerLib=null;
+function loadPeerLib(){if(window.Peer)return Promise.resolve(window.Peer);if(peerLib)return peerLib;
+  peerLib=new Promise((ok,no)=>{const s=document.createElement("script");s.src=(STANDALONE?"peerjs.min.js":"https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js");s.onload=()=>window.Peer?ok(window.Peer):no(new Error("연결 도구를 불러오지 못했습니다"));s.onerror=()=>{peerLib=null;no(new Error("인터넷 연결을 확인해 주세요"))};document.head.appendChild(s)});return peerLib}
+const PEER_PFX="simmyeon-pair-v1-";
+function webRoom(){return{join:async name=>{
+  const code=name.replace(/\D/g,"").slice(-4),PeerC=await loadPeerLib();
+  const hs={},conns=new Set(),peers=new Map();let me={},peersCb=()=>{},role=null,peer=null,closed=false;
+  const list=()=>[...peers.values()].map(p=>({presence:p}));
+  const fire=(t,d)=>(hs[t]||[]).forEach(f=>{try{f(d)}catch(e){console.error(e)}});
+  const wire=c=>{c.on("open",()=>{conns.add(c);c.send({t:"__p",d:me})});
+    c.on("data",m=>{if(!m||typeof m!=="object"||typeof m.t!=="string")return;if(m.t==="__p"){peers.set(c.peer,m.d||{});peersCb(list());return}fire(m.t,m.d)});
+    const gone=()=>{conns.delete(c);peers.delete(c.peer);peersCb(list())};c.on("close",gone);c.on("error",gone)};
+  const g={presence:p=>{me=p||{};role=me.role;conns.forEach(c=>{try{c.send({t:"__p",d:me})}catch(e){}})},
+    onPeers:cb=>{peersCb=cb;cb(list())},on:(t,f)=>{(hs[t]=hs[t]||[]).push(f)},
+    emit:(t,d)=>{conns.forEach(c=>{try{c.open&&c.send({t,d})}catch(e){}})},
+    leave:()=>{closed=true;try{peer&&peer.destroy()}catch(e){}}};
+  g._start=r=>new Promise((ok,no)=>{role=r;
+    peer=r==="host"?new PeerC(PEER_PFX+code,Object.assign({debug:0},window.PEER_CFG||{})):new PeerC(Object.assign({debug:0},window.PEER_CFG||{}));
+    peer.on("error",e=>{if(e.type==="unavailable-id")no(Object.assign(new Error("이 번호를 다른 사람이 쓰고 있어요"),{code:"taken"}));else if(e.type==="peer-unavailable")no(Object.assign(new Error("그 번호의 태블릿을 찾지 못했어요. 태블릿에서 먼저 [문제·메모]를 눌렀는지, 숫자가 맞는지 확인해 주세요"),{code:"nopeer"}));else no(e)});
+    peer.on("open",()=>{if(r==="host"){peer.on("connection",wire);ok(g)}else{const c=peer.connect(PEER_PFX+code,{reliable:true,serialization:"json"});wire(c);
+      const t=setTimeout(()=>no(Object.assign(new Error("태블릿과 연결하지 못했어요. 숫자를 다시 확인해 주세요"),{code:"timeout"})),12000);c.on("open",()=>{clearTimeout(t);ok(g)})}});
+    peer.on("disconnected",()=>{if(!closed)try{peer.reconnect()}catch(e){}})});
+  return g}}}
+/* claude.ai 안: room을 앱 내부 모양으로 감쌈(on은 data만, onPeers는 상대 목록, 내 탭 메아리 무시). 4KB 넘는 메시지는 나눠 보냄 */
+const B=s=>{try{return new TextEncoder().encode(s).length}catch(e){return s.length*3}};
+function wrapNS(ns){const hs={},subs=new Set(),parts=new Map();let seq=0;
+  const fire=(t,d)=>(hs[t]||[]).forEach(f=>{try{f(d)}catch(e){console.error(e)}});
+  ns.on("chunk",m=>{const c=m&&m.data;if(!m||m.sameTab||!c||typeof c.s!=="string"||typeof c.t!=="string")return;
+    const k=m.peer+"/"+c.id;let p=parts.get(k);if(!p){p={n:num(c.n),got:0,a:[],at:Date.now()};parts.set(k,p)}
+    const i=num(c.i);if(i>=0&&i<p.n&&p.a[i]==null){p.a[i]=c.s;p.got++}
+    if(p.got===p.n){parts.delete(k);try{fire(c.t,JSON.parse(p.a.join("")))}catch(e){}}
+    for(const[kk,v]of parts)if(Date.now()-v.at>30000)parts.delete(kk)},()=>{});
+  return{presence:p=>{ns.presence(p||{}).catch(()=>{})},
+    onPeers:cb=>ns.onPeers(ch=>cb(((ch&&ch.peers)||[]).filter(p=>p&&!p.sameTab).map(p=>({presence:p.presence||{}}))),()=>{}),
+    on:(t,f)=>{(hs[t]=hs[t]||[]).push(f);if(!subs.has(t)){subs.add(t);ns.on(t,m=>{if(m&&!m.sameTab)fire(t,m.data&&m.data.d)},()=>{})}},
+    emit:(t,d)=>{d=d===undefined?null:d;const j=JSON.stringify(d);
+      if(B(j)<3500){ns.emit(t,{d}).catch(()=>{});return}
+      const id=(++seq).toString(36)+Math.random().toString(36).slice(2,6),n=Math.ceil(j.length/900);
+      for(let i=0;i<n;i++)ns.emit("chunk",{id,t,i,n,s:j.slice(i*900,i*900+900)}).catch(()=>{})},
+    leave:()=>{try{const r=ns.leave&&ns.leave();if(r&&r.catch)r.catch(()=>{})}catch(e){}}}}
+async function getRoom(){if(roomNS)return roomNS;
+  if(await claudeReady(8000)){let ns=null;try{ns=await Promise.race([window.claude.use("room"),new Promise(r=>setTimeout(()=>r(null),20000))])}catch(e){ns=null}
+    if(ns&&ns.join){roomNS={join:async name=>wrapNS(await ns.join(name))};return roomNS}}
+  roomNS=webRoom();return roomNS}
 function pairUI(){const on=!!P;$("pairIdle").classList.toggle("hide",on);$("pairOn").classList.toggle("hide",!on);
   if(on){$("pShow").textContent=P.code;$("pStat").textContent=P.role==="host"?(P.peer?"다른 기기 연결됨 ✓":"다른 기기에서 이 코드를 입력하세요"):(P.peer?"태블릿 연결됨 ✓":"태블릿을 찾는 중…")}}
 async function joinPair(role,code){
-  $("pErr").textContent="";const room=await getRoom();
-  if(!room){$("pErr").textContent="이 환경에서는 기기 연결을 쓸 수 없습니다. 두 기기 모두 claude.ai에서 이 앱을 열어 주세요.";return}
+  let g=null;$("pErr").textContent="연결 중…";
   try{
-    const g=await room.join("sim-pair-"+code);
-    P={role,code,g,peer:false};
+    const room=await getRoom();
+    g=await room.join("sim-pair-"+code);
     g.presence({role});
+    if(g._start)await g._start(role);
+    $("pErr").textContent="";P={role,code,g,peer:false};
     g.onPeers(peers=>{const list=Array.isArray(peers)?peers:Object.values(peers||{});
       P.peer=list.some(p=>{if(!p||p.you||p.self)return false;const s=p.presence||p.state||p.data||{};return role==="host"?(s.role==="mic"||s.role==="cam"):s.role==="host"});pairUI();
-      if(role==="host"&&P.peer)hostSync()});
+      if(role==="host"&&P.peer){P.full=true;hostSync()}});
     if(role==="host"){
       g.on("tx",d=>{if(!S||!d||!Array.isArray(d.answers))return;
         d.answers.slice(0,S.qs.length).forEach((a,i)=>{const q=S.qs[i];q.ans=str(a,20000);q.talk=num(d.talk&&d.talk[i])});
@@ -1107,7 +1153,7 @@ async function joinPair(role,code){
       g.on("partial",d=>{if(S&&S.phase==="ans")$("interim").textContent=str(d&&d.text,500)});
       g.on("go",d=>{const i=num(d&&d.i);if(S&&S.phase==="ans"&&i>=0&&i<S.qs.length)selectQ(i)});
       g.on("finish",()=>{if(S&&S.phase==="ans")finish()});
-      g.on("hello",()=>hostSync());
+      g.on("hello",()=>{if(P)P.full=true;hostSync()});
       g.on("att",d=>{if(!d||!d.r||typeof d.r!=="object")return;const r=d.r,src=r.kind==="voice"?VOICE:ATT,clean={kind:r.kind==="voice"?"voice":"video",scores:{},comments:{},good:(Array.isArray(r.good)?r.good:[]).slice(0,4).map(x=>str(x,300)),fix:(Array.isArray(r.fix)?r.fix:[]).slice(0,4).map(x=>str(x,300)),overall:str(r.overall,600)};
         for(const[k]of src){clean.scores[k]=num(r.scores&&r.scores[k]);clean.comments[k]=str(r.comments&&r.comments[k],300)}
         pendingAtt={r:clean,dur:num(d.dur)};renderAtt(clean,pendingAtt.dur);$("vidMsg").textContent="휴대폰에서 받은 태도 채점입니다"});
@@ -1118,7 +1164,9 @@ async function joinPair(role,code){
       showMic();
     }
     pairUI();
-  }catch(e){P=null;$("pErr").textContent="연결하지 못했습니다: "+(e.code||e.message||"오류");pairUI()}
+  }catch(e){try{g&&g.leave&&g.leave()}catch(_){}P=null;
+    if(e.code==="taken"&&role==="host"&&(joinPair.tries=(joinPair.tries||0)+1)<4)return joinPair("host",String(Math.floor(1000+Math.random()*9000)));
+    joinPair.tries=0;$("pErr").textContent=e.code&&/^(taken|nopeer|timeout)$/.test(e.code)?e.message:"연결하지 못했습니다: "+(e.message||e.code||"오류")+(STANDALONE?" · 두 기기 모두 인터넷에 연결돼 있는지 확인해 주세요":" · 두 기기 모두 claude.ai에서 같은 계정으로 이 페이지를 열었는지 확인해 주세요");pairUI()}
 }
 $("pHost").onclick=()=>joinPair("host",String(Math.floor(1000+Math.random()*9000)));
 const pc=()=>{const c=$("pCode").value.replace(/\D/g,"");if(c.length!==4){$("pErr").textContent="태블릿에 나온 숫자 4자리를 넣어 주세요.";return null}return c};
@@ -1132,8 +1180,9 @@ $("pLeave").onclick=()=>{try{P&&P.g.leave&&P.g.leave()}catch(e){}P=null;pairUI()
 /* 태블릿 → 녹음 기기: 항상 전체 상태를 보냄 */
 function hostSync(){if(!P||P.role!=="host"||!S)return;lastSync=Date.now();
   const el=(Date.now()-S.phaseStart)/1000,free=S.mode==="free";
-  try{P.g.emit("state",{phase:S.phase,free,left:free?el:Math.max(0,600-el),cur:S.cur,
-    titles:S.qs.map(q=>q.title),qs:S.qs.map(q=>q.q.question||""),answers:S.qs.map(q=>q.ans),talk:S.qs.map(q=>q.talk)})}catch(e){}}
+  const o={phase:S.phase,free,left:free?el:Math.max(0,600-el),cur:S.cur,titles:S.qs.map(q=>q.title),qs:S.qs.map(q=>q.q.question||"")};
+  if(P.full){o.answers=S.qs.map(q=>q.ans);o.talk=S.qs.map(q=>q.talk);P.full=false}
+  try{P.g.emit("state",o)}catch(e){}}
 function hostDone(){if(P&&P.role==="host")try{P.g.emit("done",{})}catch(e){}}
 
 /* 녹음 기기 */
@@ -1146,7 +1195,8 @@ function cOnState(d){if(!d||typeof d!=="object")return;
   C.phase=["prep","ans","done"].includes(d.phase)?d.phase:"wait";C.free=!!d.free;C.left=num(d.left);C.at=Date.now();C.cur=num(d.cur);
   C.titles=Array.isArray(d.titles)?d.titles.map(x=>str(x,40)):[];C.qs=Array.isArray(d.qs)?d.qs.map(x=>str(x,1000)):[];
   // 녹음 기기에 아직 없는 답변만 받아옴(새 세트면 초기화)
-  if(prevPhase==="wait"||prevPhase==="done"&&C.phase==="prep"||C.answers.length!==C.titles.length){C.answers=(d.answers||[]).map(x=>str(x,20000));C.talk=(d.talk||[]).map(num);cDone=false}
+  if(Array.isArray(d.answers)&&(prevPhase==="wait"||C.answers.length!==C.titles.length)){C.answers=d.answers.map(x=>str(x,20000));C.talk=(Array.isArray(d.talk)?d.talk:[]).map(num);cDone=false}
+  if(C.answers.length!==C.titles.length){C.answers=C.titles.map((_,i)=>C.answers[i]||"");C.talk=C.titles.map((_,i)=>C.talk[i]||0)}
   if(C.phase==="prep"){C.answers=C.titles.map(()=>"");C.talk=C.titles.map(()=>0);cDone=false}
   cRender()}
 function cClock(){if(C.phase==="wait"){$("cTime").textContent="--:--";return}
@@ -1167,7 +1217,9 @@ function cRender(){
   cStats()}
 function cStats(){const i=C.cur,talk=(C.talk[i]||0)+(cRec?(Date.now()-cRecAt)/1000:0),m=metrics(C.answers[i]||"",talk);
   $("cStats").innerHTML=[[m.chars,"음절"],[fmt(m.talk),"말한 시간"],[m.spm??"–","음절/분"],[m.fill,"군말"]].map(([b,s])=>`<div><b>${esc(b)}</b><span>${s}</span></div>`).join("")}
-function cSend(){if(!P)return;try{P.g.emit("tx",{answers:C.answers,talk:C.talk.map((t,i)=>t+(cRec&&i===C.cur?(Date.now()-cRecAt)/1000:0))})}catch(e){}}
+let cSendT=null,cSendAt=0;
+function cSend(){if(!P)return;const w=600-(Date.now()-cSendAt);if(w<=0){cSendNow();return}if(!cSendT)cSendT=setTimeout(()=>{cSendT=null;cSendNow()},w)}
+function cSendNow(){if(!P)return;cSendAt=Date.now();clearTimeout(cSendT);cSendT=null;try{P.g.emit("tx",{answers:C.answers,talk:C.talk.map((t,i)=>t+(cRec&&i===C.cur?(Date.now()-cRecAt)/1000:0))})}catch(e){}}
 function cFinal(text){if(C.phase!=="ans")return;const i=C.cur;C.answers[i]=((C.answers[i]||"")+" "+text.trim()).trim();if(document.activeElement!==$("cAns"))$("cAns").value=C.answers[i];$("cInterim").textContent="";cSend();cRender()}
 function cPartial(text){$("cInterim").textContent=text;if(P&&Date.now()-cPartT>400){cPartT=Date.now();try{P.g.emit("partial",{text:text.slice(0,500)})}catch(e){}}}
 function cState(on){if(cRec&&!on)C.talk[C.cur]=(C.talk[C.cur]||0)+(Date.now()-cRecAt)/1000;if(on&&!cRec)cRecAt=Date.now();cRec=on;
@@ -1177,7 +1229,7 @@ function cGo(i){if(i<0||i>=C.titles.length||C.phase!=="ans")return;if(cRec){C.ta
 $("cMic").onclick=()=>{if(!dict)return;if(cRec){dict.stop().catch(()=>{});return}dict.start().catch(e=>{$("cInterim").textContent=(e&&e.code)==="not_granted"?"마이크 사용이 거부되었습니다. 직접 입력해 주세요.":"녹음을 시작하지 못했습니다. 다시 눌러 보세요."})};
 $("cAns").oninput=e=>{C.answers[C.cur]=e.target.value;cSend();cStats()};
 $("cPrev").onclick=()=>cGo(C.cur-1);$("cNext").onclick=()=>cGo(C.cur+1);
-$("cEnd").onclick=()=>ask("답변을 종료할까요?","태블릿에서 채점을 시작합니다.",()=>{if(cRec&&dict)dict.stop().catch(()=>{});cSend();setTimeout(()=>{try{P&&P.g.emit("finish",{})}catch(e){}},300)});
+$("cEnd").onclick=()=>ask("답변을 종료할까요?","태블릿에서 채점을 시작합니다.",()=>{if(cRec&&dict)dict.stop().catch(()=>{});cSendNow();setTimeout(()=>{try{P&&P.g.emit("finish",{})}catch(e){}},300)});
 $("cVidIn").onchange=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;e.target.value="";
   analyzeMedia(f).then(x=>{if(!x)return;renderAtt(x.r,x.dur);let s=0;for(const k in x.r.scores)s+=num(x.r.scores[k]);
     try{P&&P.g.emit("att",{r:x.r,dur:x.dur})}catch(_){}$("cVidMsg").textContent=`${x.r.kind==="voice"?"음성 태도":"태도"} ${Math.round(s)}점 · 태블릿으로 보냈습니다`})};
@@ -1320,9 +1372,9 @@ function makeApiSample(key){
 function keyUI(){const k=store.get("sim-key","");$("keyBox").classList.toggle("hide",!!(sample&&!sample.isKey)||samplePending);
   $("keyState").textContent=k?"이 기기에 키가 저장되어 있습니다":"키가 없습니다";$("keyDel").classList.toggle("hide",!k)}
 function useKey(k){sample=makeApiSample(k);aiStat("ok","AI 연결됨 · 내 API 키");const o=$("src").querySelector("[value=ai]");o.disabled=false;o.textContent="AI 새 문항 생성";$("segAi").disabled=false;$("segAi").title="";keyUI()}
-$("keySave").onclick=async()=>{const k=$("keyIn").value.trim();if(!/^sk-ant-/.test(k)){$("keyMsg").textContent="sk-ant- 로 시작하는 키를 넣어 주세요.";return}
+$("keySave").onclick=async()=>{const k=$("keyIn").value.trim()||store.get("sim-key","");if(!/^sk-ant-/.test(k)){$("keyMsg").textContent="sk-ant- 로 시작하는 키를 넣어 주세요.";return}
   $("keyMsg").textContent="확인 중…";const s=makeApiSample(k);
-  try{await s("OK라고만 답하세요.",{modelTier:"quick"});store.set("sim-key",k);$("keyIn").value="";$("keyMsg").textContent="연결되었습니다.";useKey(k)}
+  try{await s("OK라고만 답하세요.",{modelTier:"quick"});store.set("sim-key",k);$("keyIn").value="";$("keyMsg").textContent="연결되었습니다. AI 출제·첨삭·태도 채점을 쓸 수 있어요.";useKey(k)}
   catch(e){$("keyMsg").textContent="연결 실패: "+(e.message||"오류")}};
 $("keyDel").onclick=()=>{store.set("sim-key","");if(sample&&sample.isKey){sample=null;aiStat("no","AI 연결 안 됨 · claude.ai에서 열거나 API 키를 넣어 주세요")}$("keyMsg").textContent="키를 지웠습니다.";keyUI()};
 /* ---------- claude.ai 밖에서: 브라우저 음성 인식으로 받아쓰기 ---------- */
