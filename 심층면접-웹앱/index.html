@@ -98,7 +98,7 @@ summary{cursor:pointer;font-weight:700;min-height:32px}
 .spin{display:inline-block;width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp 1s linear infinite;vertical-align:-3px}
 @keyframes sp{to{transform:rotate(1turn)}}
 .hide{display:none!important}
-.modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:grid;place-items:center;padding:20px;z-index:9}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:grid;place-items:center;padding:20px;z-index:60}
 .modal>div{background:var(--bg);border-radius:16px;padding:24px;max-width:460px}
 </style>
 <style>
@@ -179,10 +179,16 @@ header{background:var(--band);color:var(--ink);border-radius:0 0 28px 28px}
 .wbox{display:flex;align-items:center;gap:8px;background:var(--paper2);border-radius:999px;padding:4px 12px;min-height:40px}.wdot{width:28px;height:28px;display:grid;place-items:center}.wdot i{display:block;border-radius:50%;border:1.5px solid var(--mute)}#tW{width:110px;min-height:0;accent-color:var(--brand);padding:0;border:0}.wbox b{font-family:"Jua",sans-serif;font-weight:400;min-width:2ch;text-align:end}
 .pad{position:relative;border:2px solid var(--line);border-radius:20px;overflow:hidden;background:#fffdf8;
  background-image:linear-gradient(#e9eef8 1px,transparent 1px),linear-gradient(90deg,#e9eef8 1px,transparent 1px);background-size:24px 24px}
-.pad canvas{display:block;width:100%;height:min(62vh,520px);touch-action:none;cursor:crosshair;-webkit-tap-highlight-color:transparent}
+.pad canvas{display:block;width:100%;height:clamp(460px,calc(100vh - 170px),1600px);touch-action:none;cursor:crosshair;-webkit-tap-highlight-color:transparent}
 #vExam,#padWrap,.pad,.tools{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #vExam textarea,#vExam input{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
 body.drawing{-webkit-user-select:none;user-select:none}
+#memo{min-height:clamp(360px,calc(100vh - 220px),1400px)}
+body.padBig{overflow:hidden}
+body.padBig #memoWrap{position:fixed;inset:0;z-index:40;background:#fffdf8;padding:10px 14px;overflow:auto}
+body.padBig .pad canvas{height:calc(100vh - 96px)}
+body.padBig #memo{min-height:calc(100vh - 80px)}
+#bigClock{display:none;font-weight:700;margin-right:8px}body.padBig #bigClock{display:inline}
 .edhead{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
 .legend{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);flex-wrap:wrap}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:6px}
@@ -454,7 +460,7 @@ button.pri{border-radius:999px}
       <div class="panel" id="side">
         <div id="memoWrap">
           <div class="row" style="justify-content:space-between"><h3 style="margin:0">구상지</h3>
-            <div class="seg"><button id="mPen" class="on">손글씨</button><button id="mKey">키보드</button></div></div>
+            <div class="row" style="gap:6px"><span id="bigClock"></span><button id="mBig">⤢ 크게</button><div class="seg"><button id="mPen" class="on">손글씨</button><button id="mKey">키보드</button></div></div></div>
           <div id="padWrap">
             <div class="tools">
               <button class="tool on" id="tPen" aria-label="펜">✎ 펜</button>
@@ -675,7 +681,7 @@ async function callJSON(prompt,tier){
   }catch(e){if(e&&e.code==="not_granted")aiStat("warn","Claude 사용 허용이 필요합니다 · 연결 확인을 눌러 주세요");throw e}}
 
 /* ---------- 시험 진행 ---------- */
-function show(v){for(const id of["vStart","vExam","vResult"])$(id).classList.toggle("hide",id!==v);window.scrollTo(0,0)}
+function show(v){if(v!=="vExam"&&document.body.classList.contains("padBig")){document.body.classList.remove("padBig");$("mBig").textContent="⤢ 크게"}for(const id of["vStart","vExam","vResult"])$(id).classList.toggle("hide",id!==v);window.scrollTo(0,0)}
 $("go").onclick=async()=>{
   $("go").disabled=true;$("genErr").textContent="";
   const set=await generate();$("go").disabled=false;$("genMsg").textContent="";
@@ -759,9 +765,9 @@ function drawStroke(s){const W=pad.width,p=s.pts;ctx.save();style(s);
 function redraw(){ctx.clearRect(0,0,pad.width,pad.height);strokes.forEach(drawStroke)}
 function raw(e){const r=pad.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.width]}
 /* 손떨림 보정: 지수 평활 + 너무 가까운 점 생략 */
-function addPt(s,q){const p=s.pts,last=p[p.length-1],k=.45;
+function addPt(s,q){const p=s.pts,last=p[p.length-1],k=s.pen?.15:.3;
   const sm=[last[0]+(q[0]-last[0])*(1-k),last[1]+(q[1]-last[1])*(1-k)];
-  const minD=.6/pad.getBoundingClientRect().width;if(Math.hypot(sm[0]-last[0],sm[1]-last[1])<minD)return false;p.push(sm);return true}
+  const minD=.3/pad.getBoundingClientRect().width;if(Math.hypot(sm[0]-last[0],sm[1]-last[1])<minD)return false;p.push(sm);return true}
 function liveSeg(s){/* 마지막 구간만 이어 그림: 앞 구간과 같은 곡선이 되도록 중점-중점 2차 곡선 */
   const W=pad.width,p=s.pts,n=p.length;if(n<3){redrawLast(s);return}
   const a=p[n-3],b=p[n-2],c=p[n-1];ctx.save();style(s);ctx.beginPath();
@@ -769,7 +775,7 @@ function liveSeg(s){/* 마지막 구간만 이어 그림: 앞 구간과 같은 �
 function redrawLast(s){const W=pad.width,p=s.pts;ctx.save();style(s);ctx.beginPath();ctx.moveTo(p[0][0]*W,p[0][1]*W);ctx.lineTo(p[p.length-1][0]*W,p[p.length-1][1]*W);ctx.stroke();ctx.restore()}
 pad.addEventListener("pointerdown",e=>{if(e.pointerType==="pen")penSeen=true;if(penSeen&&e.pointerType==="touch")return;if(e.button>0)return;
   e.preventDefault();try{pad.setPointerCapture(e.pointerId)}catch(_){}
-  cur={c:color,w:tool==="er"?erW:penW,er:tool==="er",pts:[raw(e)],id:e.pointerId};strokes.push(cur);
+  cur={c:color,w:tool==="er"?erW:penW,er:tool==="er",pts:[raw(e)],id:e.pointerId,pen:e.pointerType==="pen"};strokes.push(cur);
   ctx.save();style(cur);ctx.beginPath();ctx.arc(cur.pts[0][0]*pad.width,cur.pts[0][1]*pad.width,ctx.lineWidth/2,0,7);ctx.fill();ctx.restore()});
 pad.addEventListener("pointermove",e=>{if(!cur||e.pointerId!==cur.id)return;e.preventDefault();
   const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e];for(const ev of (evs.length?evs:[e]))if(addPt(cur,raw(ev)))liveSeg(cur)});
@@ -786,6 +792,8 @@ document.addEventListener("selectstart",e=>{if(document.body.classList.contains(
 const padRO=new ResizeObserver(sizePad);padRO.observe(pad);
 syncW();
 function memoMode(k){$("mPen").classList.toggle("on",!k);$("mKey").classList.toggle("on",k);$("padWrap").classList.toggle("hide",k);$("memo").classList.toggle("hide",!k);if(!k)sizePad()}
+$("mBig").onclick=()=>{const on=document.body.classList.toggle("padBig");$("mBig").textContent=on?"↙ 작게":"⤢ 크게";requestAnimationFrame(sizePad)};
+setInterval(()=>{if(document.body.classList.contains("padBig"))$("bigClock").textContent=$("phase").textContent+" "+$("time").textContent},500);
 $("mPen").onclick=()=>memoMode(false);$("mKey").onclick=()=>memoMode(true);
 function padImage(){if(!strokes.length)return "";const c=document.createElement("canvas");c.width=pad.width;c.height=pad.height;const g=c.getContext("2d");g.fillStyle="#fffdf8";g.fillRect(0,0,c.width,c.height);g.drawImage(pad,0,0);return c.toDataURL("image/png")}
 
