@@ -521,7 +521,7 @@ button.pri{border-radius:999px}
 
 <section id="vMic" class="hide wrap" style="padding:24px 20px 60px">
   <div class="card" style="margin-top:0;text-align:center">
-    <p class="note" id="cPhase">태블릿에서 시작을 누르면 여기 타이머가 나옵니다</p>
+    <p id="cLink" style="font-weight:700;margin:0 0 4px"></p><p class="note" id="cPhase">태블릿에서 시작을 누르면 여기 타이머가 나옵니다</p>
     <div class="ctime" id="cTime">--:--</div>
     <div class="tabs" id="cTabs" style="margin-top:14px"></div>
     <p id="cQ" class="note" style="text-align:start"></p>
@@ -608,7 +608,7 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+const APP_VER="15";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
 function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
@@ -1141,17 +1141,26 @@ function webRoom(){return{join:async name=>{
   const hs={},conns=new Set(),peers=new Map();let me={},peersCb=()=>{},role=null,peer=null,closed=false;
   const list=()=>[...peers.values()].map(p=>({presence:p}));
   const fire=(t,d)=>(hs[t]||[]).forEach(f=>{try{f(d)}catch(e){console.error(e)}});
-  const wire=c=>{c.on("open",()=>{conns.add(c);c.send({t:"__p",d:me})});
-    c.on("data",m=>{if(!m||typeof m!=="object"||typeof m.t!=="string")return;if(m.t==="__p"){peers.set(c.peer,m.d||{});peersCb(list());return}fire(m.t,m.d)});
-    const gone=()=>{conns.delete(c);peers.delete(c.peer);peersCb(list())};c.on("close",gone);c.on("error",gone)};
+  let hostConn=null,retry=null;
+  const wire=c=>{c._rx=Date.now();c.on("open",()=>{c._rx=Date.now();conns.add(c);c.send({t:"__p",d:me})});
+    c.on("data",m=>{c._rx=Date.now();if(!m||typeof m!=="object"||typeof m.t!=="string")return;if(m.t==="__k")return;if(m.t==="__p"){peers.set(c.peer,m.d||{});peersCb(list());return}fire(m.t,m.d)});
+    let dead=false;const gone=()=>{if(dead)return;dead=true;conns.delete(c);peers.delete(c.peer);peersCb(list());try{c.close()}catch(e){}if(role!=="host"&&c===hostConn)reconnect()};
+    c._gone=gone;c.on("close",gone);c.on("error",gone)};
+  /* 받아쓰기 기기: 태블릿과 끊기면 3초마다 다시 연결 */
+  const reconnect=()=>{if(closed||retry)return;retry=setTimeout(()=>{retry=null;if(closed)return;
+    if(!peer||peer.destroyed){return}if(peer.disconnected){try{peer.reconnect()}catch(e){}}
+    const c=peer.connect(PEER_PFX+code,{reliable:true,serialization:"json"});hostConn=c;wire(c);
+    setTimeout(()=>{if(!c.open&&hostConn===c)c._gone()},8000)},3000)};
+  /* 2초마다 신호를 주고받고, 9초 넘게 소식이 없으면 끊긴 것으로 봄 */
+  const ka=setInterval(()=>{if(closed){clearInterval(ka);return}conns.forEach(c=>{try{c.open&&c.send({t:"__k"})}catch(e){}if(Date.now()-c._rx>9000)c._gone()})},2000);
   const g={presence:p=>{me=p||{};role=me.role;conns.forEach(c=>{try{c.send({t:"__p",d:me})}catch(e){}})},
     onPeers:cb=>{peersCb=cb;cb(list())},on:(t,f)=>{(hs[t]=hs[t]||[]).push(f)},
     emit:(t,d)=>{conns.forEach(c=>{try{c.open&&c.send({t,d})}catch(e){}})},
-    leave:()=>{closed=true;try{peer&&peer.destroy()}catch(e){}}};
+    leave:()=>{closed=true;clearTimeout(retry);try{peer&&peer.destroy()}catch(e){}}};
   g._start=r=>new Promise((ok,no)=>{role=r;
     peer=r==="host"?new PeerC(PEER_PFX+code,Object.assign({debug:0},window.PEER_CFG||{})):new PeerC(Object.assign({debug:0},window.PEER_CFG||{}));
     peer.on("error",e=>{if(e.type==="unavailable-id")no(Object.assign(new Error("이 번호를 다른 사람이 쓰고 있어요"),{code:"taken"}));else if(e.type==="peer-unavailable")no(Object.assign(new Error("그 번호의 태블릿을 찾지 못했어요. 태블릿에서 먼저 [문제·메모]를 눌렀는지, 숫자가 맞는지 확인해 주세요"),{code:"nopeer"}));else no(e)});
-    peer.on("open",()=>{if(r==="host"){peer.on("connection",wire);ok(g)}else{const c=peer.connect(PEER_PFX+code,{reliable:true,serialization:"json"});wire(c);
+    peer.on("open",()=>{if(r==="host"){peer.on("connection",wire);ok(g)}else{const c=peer.connect(PEER_PFX+code,{reliable:true,serialization:"json"});hostConn=c;wire(c);
       const t=setTimeout(()=>no(Object.assign(new Error("태블릿과 연결하지 못했어요. 숫자를 다시 확인해 주세요"),{code:"timeout"})),12000);c.on("open",()=>{clearTimeout(t);ok(g)})}});
     peer.on("disconnected",()=>{if(!closed)try{peer.reconnect()}catch(e){}})});
   return g}}}
@@ -1176,7 +1185,7 @@ async function getRoom(){if(roomNS)return roomNS;
   if(await claudeReady(8000)){let ns=null;try{ns=await Promise.race([window.claude.use("room"),new Promise(r=>setTimeout(()=>r(null),20000))])}catch(e){ns=null}
     if(ns&&ns.join){roomNS={join:async name=>wrapNS(await ns.join(name))};return roomNS}}
   roomNS=webRoom();return roomNS}
-function pairUI(){const on=!!P;$("pairIdle").classList.toggle("hide",on);$("pairOn").classList.toggle("hide",!on);
+function pairUI(){if(P&&P.role!=="host"&&!$("vMic").classList.contains("hide"))setTimeout(cRender,0);const on=!!P;$("pairIdle").classList.toggle("hide",on);$("pairOn").classList.toggle("hide",!on);
   if(on){$("pShow").textContent=P.code;$("pStat").textContent=P.role==="host"?(P.peer?"다른 기기 연결됨 ✓":"다른 기기에서 이 코드를 입력하세요"):(P.peer?"태블릿 연결됨 ✓":"태블릿을 찾는 중…")}}
 async function joinPair(role,code){
   let g=null;$("pErr").textContent="연결 중…";
@@ -1236,7 +1245,7 @@ $("pLeave").onclick=()=>{try{P&&P.g.leave&&P.g.leave()}catch(e){}P=null;pairUI()
 /* 태블릿 → 녹음 기기: 항상 전체 상태를 보냄 */
 function hostSync(){if(!P||P.role!=="host"||!S)return;lastSync=Date.now();
   const el=((S.paused||Date.now())-S.phaseStart)/1000,free=S.mode==="free";
-  const o={phase:S.phase,paused:!!S.paused,free,left:free?el:Math.max(0,600-el),cur:S.cur,titles:S.qs.map(q=>q.title),qs:S.qs.map(q=>q.q.question||"")};
+  const o={v:APP_VER,phase:S.phase,paused:!!S.paused,free,left:free?el:Math.max(0,600-el),cur:S.cur,titles:S.qs.map(q=>q.title),qs:S.qs.map(q=>q.q.question||"")};
   if(P.full){o.answers=S.qs.map(q=>q.ans);o.talk=S.qs.map(q=>q.talk);P.full=false}
   try{P.g.emit("state",o)}catch(e){}}
 function hostDone(){if(P&&P.role==="host")try{P.g.emit("done",{})}catch(e){}}
@@ -1250,7 +1259,7 @@ function showMic(){const card=$("vMic").querySelector(".card");card.insertBefore
   clearInterval(cTick);cTick=setInterval(cClock,250);cRender()}
 function cOnState(d){if(!d||typeof d!=="object")return;
   const prevPhase=C.phase;setTimeout(()=>cPhaseFx(prevPhase),0);
-  const wasP=C.paused;C.paused=!!d.paused;C.phase=["prep","ans","done"].includes(d.phase)?d.phase:"wait";if(wasP!==C.paused)setTimeout(()=>cPauseFx(C.paused),0);C.free=!!d.free;C.left=num(d.left);C.at=Date.now();C.cur=num(d.cur);
+  C.v=str(d.v,10);const wasP=C.paused;C.paused=!!d.paused;C.phase=["prep","ans","done"].includes(d.phase)?d.phase:"wait";if(wasP!==C.paused)setTimeout(()=>cPauseFx(C.paused),0);C.free=!!d.free;C.left=num(d.left);C.at=Date.now();C.cur=num(d.cur);
   C.titles=Array.isArray(d.titles)?d.titles.map(x=>str(x,40)):[];C.qs=Array.isArray(d.qs)?d.qs.map(x=>str(x,1000)):[];
   // 녹음 기기에 아직 없는 답변만 받아옴(새 세트면 초기화)
   if(Array.isArray(d.answers)&&(prevPhase==="wait"||C.answers.length!==C.titles.length)){C.answers=d.answers.map(x=>str(x,20000));C.talk=(Array.isArray(d.talk)?d.talk:[]).map(num);cDone=false}
@@ -1264,6 +1273,7 @@ function cClock(){if(C.phase==="wait"){$("cTime").textContent="--:--";return}
   if(C.phase==="ans")cStats()}
 function cRender(){
   const ph={wait:"태블릿에서 시작을 누르면 여기 타이머가 나옵니다",prep:"구상 시간 · 태블릿에서 문제를 보고 메모하세요",ans:"답변 시간 · 녹음을 켜고 답하세요",done:"채점 완료 · 결과는 태블릿에서 확인하세요"};
+  $("cLink").textContent=!(P&&P.peer)?"⚠ 태블릿과 연결이 끊겼어요 · 다시 연결하는 중…":C.v&&C.v!==APP_VER?"⚠ 두 기기의 앱 버전이 달라요 · 두 기기 모두 새로고침해 주세요":C.phase!=="wait"&&!C.v?"⚠ 태블릿이 옛 버전이에요 · 태블릿을 새로고침해 주세요":"태블릿 연결됨 ✓";$("cLink").style.color=/⚠/.test($("cLink").textContent)?"#e53935":"#2e7d32";
   $("cPhase").textContent=cDone?ph.done:C.paused?"일시정지 중 · 계속하려면 ▶ 계속하기를 누르세요":ph[C.phase];$("cPause").textContent=C.paused?"▶ 계속하기":"⏸ 일시정지";$("cPause").classList.toggle("hide",!["prep","ans"].includes(C.phase)||cDone);
   const ans=C.phase==="ans"&&!cDone;
   $("cTabs").innerHTML=C.titles.map((t,i)=>`<button data-i="${i}" class="${i===C.cur?"on":""}" ${ans?"":"disabled"}><span class="n">${(C.answers[i]||"").replace(/\s/g,"").length}자</span>${esc(t)}</button>`).join("");
