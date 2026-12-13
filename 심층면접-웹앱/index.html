@@ -619,7 +619,7 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-const APP_VER="21";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+const APP_VER="22";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
 function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
@@ -1098,7 +1098,7 @@ async function analyzeAudio(f){
 let camStream=null,camRec=null,camChunks=[],camBlob=null,camDone=null;
 async function camOn(){if(P&&P.role==="host"&&P.peer){$("camState").textContent="녹화는 받아쓰기+촬영 기기에서 합니다";return}
   try{camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:640},height:{ideal:480}},audio:$("camAud").checked})}
-  catch(e){camStream=null;$("camState").textContent=e&&e.name==="NotAllowedError"?"카메라가 허용되지 않았습니다":"카메라를 켤 수 없습니다";return}
+  catch(e){camStream=null;$("camState").textContent="⚠ "+mediaErr(e,"카메라");if(isMic())$("cVidMsg").textContent="⚠ "+mediaErr(e,"카메라");return}
   $("camBtn").textContent="카메라 끄기";
   $("camState").textContent=camAns()?"녹화 중":"준비됨 · 답변 시작과 함께 자동 녹화";if(camAns())camStart()}
 function camAns(){return P&&P.role!=="host"?C.phase==="ans"&&!cDone:!!(S&&S.phase==="ans")}
@@ -1533,7 +1533,7 @@ function ckStart(){if(OX.ck||!oaiKey()||!navigator.mediaDevices||typeof MediaRec
       if(ck.an&&ck.ac&&ck.ac.state==="running"){ck.an.getByteTimeDomainData(ck.buf);lv=0;for(const v of ck.buf)lv=Math.max(lv,Math.abs(v-128))}else if(ck.ac&&ck.ac.state==="suspended")ck.ac.resume().catch(()=>{});
       ck.rec._peak=Math.max(ck.rec._peak||0,lv);ck.quiet=lv<4?ck.quiet+1:0;
       if(oxQi()!==ck.qi||(el>15000&&ck.quiet>=2)||el>28000)ckRotate(ck)},200)
-  }).catch(e=>{if(OX.ck===ck)OX.ck=null;oxEl().textContent="⚠ OpenAI 받아쓰기용 녹음을 시작하지 못했어요("+((e&&e.name)||"오류")+")"})}
+  }).catch(e=>{if(OX.ck===ck)OX.ck=null;oxEl().textContent="⚠ "+mediaErr(e,"마이크")})}
 function ckNew(ck){const mime=ckMime();let rec;try{rec=new MediaRecorder(ck.stream,mime?{mimeType:mime}:undefined)}catch(e){ck.rec=null;return}
   const parts=[],seq=ck.seq++,t0=Date.now(),qi=oxQi();ck.rec=rec;ck.t0=t0;ck.qi=qi;ck.quiet=0;rec._peak=(ck.an&&ck.ac&&ck.ac.state==="running")?0:20;
   rec.ondataavailable=e=>{if(e.data&&e.data.size)parts.push(e.data)};
@@ -1587,7 +1587,7 @@ $("diagGo").onclick=async()=>{const out=$("diagOut"),lines=[];const ua=navigator
   else{
     /* 카메라 */
     try{const st=await navigator.mediaDevices.getUserMedia({video:true});const t=st.getVideoTracks()[0],q=t.getSettings?t.getSettings():{};add(true,`카메라 됨 (${q.width||"?"}×${q.height||"?"})`);st.getTracks().forEach(x=>x.stop())}
-    catch(e){add(false,"카메라 안 됨: "+(e.name==="NotAllowedError"?"허용이 거부됨 (주소창 자물쇠/설정에서 카메라 허용)":e.name==="NotFoundError"?"카메라를 찾지 못함":(e.name||e.message)))}
+    catch(e){add(false,"카메라 안 됨: "+mediaErr(e,"카메라"))}
     /* 마이크 소리 크기 */
     try{const st=await navigator.mediaDevices.getUserMedia({audio:true});const AC=window.AudioContext||window.webkitAudioContext;let peak=0;
       if(AC){const ac=new AC();try{await ac.resume()}catch(_){}const an=ac.createAnalyser();an.fftSize=1024;ac.createMediaStreamSource(st).connect(an);const buf=new Uint8Array(an.fftSize);
@@ -1596,7 +1596,7 @@ $("diagGo").onclick=async()=>{const out=$("diagOut"),lines=[];const ua=navigator
         try{ac.close()}catch(_){}}
       st.getTracks().forEach(x=>x.stop());$("diagMeter").classList.add("hide");
       add(peak>6?true:false,peak>6?`마이크 됨 (소리 크기 ${peak})`:`마이크는 켜졌지만 소리가 거의 안 들어와요 (크기 ${peak}) · 입력 장치/음량을 확인해 주세요`)}
-    catch(e){add(false,"마이크 안 됨: "+(e.name==="NotAllowedError"?"허용이 거부됨 (주소창 자물쇠/설정에서 마이크 허용)":e.name==="NotFoundError"?"마이크를 찾지 못함":(e.name||e.message)))}
+    catch(e){add(false,"마이크 안 됨: "+mediaErr(e,"마이크"))}
   }
   /* 받아쓰기 */
   const usesClaude=dict&&!dict.web;
@@ -1612,6 +1612,11 @@ $("diagGo").onclick=async()=>{const out=$("diagOut"),lines=[];const ua=navigator
       else add(false,"받아쓰기가 켜졌지만 아무 말도 못 알아들었어요"+(ios?" · 설정 → 일반 → 키보드 → 받아쓰기가 켜져 있는지 확인해 주세요":" · 마이크 입력 장치를 확인해 주세요"))}}
   $("diagSay").classList.add("hide");$("diagGo").disabled=false;$("diagGo").textContent="🔧 다시 점검";$("diagCopy").classList.remove("hide");
   $("diagCopy").onclick=()=>{const t=lines.join("\n");(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>$("diagCopy").textContent="복사됨 ✓",()=>prompt("결과",t))}};
+function mediaErr(e,what){const n=e&&e.name||"",mac=/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints<2,win=/Windows/.test(navigator.userAgent);
+  if(n==="NotReadableError"||n==="TrackStartError"||n==="AbortError")return what+"를 다른 프로그램이 쓰고 있어요. 줌·팀즈·카메라 앱·다른 브라우저 탭을 닫고 다시 해 주세요"+(win?". 그래도 안 되면 Windows 설정 → 개인정보 → "+what+"에서 '데스크톱 앱 허용'을 켜 주세요":"");
+  if(n==="NotAllowedError"||n==="SecurityError"||n==="PermissionDeniedError")return what+" 사용이 막혀 있어요. 주소창 왼쪽 아이콘 → 사이트 설정에서 "+what+"를 허용해 주세요"+(mac?". 허용 창이 아예 안 떴다면 Mac 시스템 설정 → 개인정보 보호 및 보안 → "+what+"에서 Chrome을 켜 주세요":win?". 허용 창이 아예 안 떴다면 Windows 설정 → 개인정보 → "+what+"에서 앱 접근을 켜 주세요":"");
+  if(n==="NotFoundError"||n==="DevicesNotFoundError"||n==="OverconstrainedError")return what+"를 찾지 못했어요. 연결돼 있는지 확인해 주세요";
+  return what+"를 켤 수 없어요("+(n||"알 수 없음")+")"}
 function makeWebDict(){
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;
   let rec=null,want=false,cbP=()=>{},cbF=()=>{},cbS=()=>{};
