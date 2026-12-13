@@ -496,7 +496,7 @@ button.pri{border-radius:999px}
         <div id="ansWrap" class="hide">
           <h3 id="ansTitle">답변</h3>
           <div class="mic">
-            <button id="micBtn" class="pri">● 녹음 시작</button><span class="dot" id="dot"></span><span class="note" id="micState">마이크 준비 중…</span>
+            <button id="micBtn" class="pri">● 녹음 시작</button><span class="dot" id="dot"></span><span class="note" id="micState">마이크 준비 중…</span><button id="aiFixH" style="margin-left:auto">✨ AI로 받아쓰기 다듬기</button>
           </div>
           <div class="interim" id="interim"></div>
           <textarea id="ans" rows="11" placeholder="말한 내용이 여기에 기록됩니다"></textarea>
@@ -534,6 +534,7 @@ button.pri{border-radius:999px}
     <button class="pri cmic" id="cMic" disabled>● 녹음 시작</button>
     <div class="interim" id="cInterim"></div>
     <textarea id="cAns" rows="8" placeholder="받아쓴 답변 · 태블릿으로 바로 전송됩니다"></textarea>
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:6px"><span class="note" id="aiFixMsg"></span><button id="aiFixC">✨ AI로 받아쓰기 다듬기</button></div>
     <div class="stats" id="cStats"></div>
     <div class="row" style="justify-content:center;margin-top:14px"><button id="cPrev">◀ 이전 문항</button><button id="cNext">다음 문항 ▶</button><button id="cPause">⏸ 일시정지</button><button class="pri" id="cEnd">답변 종료</button></div>
     <div class="cvid">
@@ -614,7 +615,7 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-const APP_VER="19";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+const APP_VER="20";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
 function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
@@ -627,7 +628,7 @@ getSample().then(s=>{samplePending=false;
   else{aiStat("no","AI 연결 안 됨 · 아래에 API 키를 넣으면 어디서든 사용됩니다");$("src").value="bank";const o=$("src").querySelector("[value=ai]");o.textContent="AI 새 문항 생성 (AI 연결 필요)";o.disabled=true;$("segAi").disabled=true;$("segAi").title="AI 연결이 필요합니다";syncPills()}});
 (async()=>{try{dict=await window.claude?.use("dictation")}catch(e){dict=null}if(!dict)dict=makeWebDict();
   if(dict){dict.onPartial(({text})=>{if(P&&P.role==="mic"){cPartial(text);return}$("interim").textContent=text});
-    dict.onFinal(({text})=>{if(P&&P.role==="mic"){cFinal(text);return}if(!S)return;const q=S.qs[S.cur];q.ans=(q.ans?q.ans+" ":"")+text.trim();if(S.cur===S.shown)$("ans").value=q.ans;$("interim").textContent="";stats()});
+    dict.onFinal(({text})=>{if(P&&P.role==="mic"){cFinal(text);return}if(!S)return;text=fixSTT(text);const q=S.qs[S.cur];q.ans=(q.ans?q.ans+" ":"")+text.trim();if(S.cur===S.shown)$("ans").value=q.ans;$("interim").textContent="";stats()});
     dict.onState(({state,reason})=>{const on=state==="listening";const msg=dictMsg(reason);if(P&&P.role==="mic"){cState(on);if(msg)$("cInterim").textContent="⚠ "+msg;return}if(msg)setTimeout(()=>{$("micState").textContent="⚠ "+msg},0);setRec(on);if(!on&&reason==="hidden")$("micState").textContent="창이 가려져 녹음이 멈췄습니다."})}
   micUI()})();
 
@@ -712,6 +713,7 @@ function startPhase(p){
   if(p==="ans"){S.prepUsed=(Date.now()-S.t0)/1000;const img=padImage();$("memoImg").classList.toggle("hide",!img);if(img)$("memoImg").src=img;
     $("memoView").textContent=S.memo||(img?"":"(구상지에 쓴 내용이 없습니다)");S.ansStart=Date.now();if(!(P&&P.role==="host"&&P.peer)){if(dict&&!recOn)dict.start().catch(()=>{$("micState").textContent="● 녹음 시작을 눌러 주세요"});if(camStream)camStart();else if(!$("camBox").classList.contains("hide"))camOn()}}
   if(p==="prep"){strokes=[];memoMode(false);requestAnimationFrame(sizePad)}
+  $("aiFixH").classList.toggle("hide",!!(P&&P.role==="host"&&P.peer));
   if(p==="ans"&&!(P&&P.role==="host"&&P.peer))judgesOn();else judgesOff();renderTabs();renderPaper();clearInterval(tick);tick=setInterval(upd,250);upd();hostSync();
 }
 function fmtT(v){return String(Math.floor(v/60)).padStart(2,"0")+":"+String(Math.floor(v%60)).padStart(2,"0")}
@@ -1301,7 +1303,7 @@ function cStats(){const i=C.cur,talk=(C.talk[i]||0)+(cRec?(Date.now()-cRecAt)/10
 let cSendT=null,cSendAt=0;
 function cSend(){if(!P)return;const w=600-(Date.now()-cSendAt);if(w<=0){cSendNow();return}if(!cSendT)cSendT=setTimeout(()=>{cSendT=null;cSendNow()},w)}
 function cSendNow(){if(!P)return;cSendAt=Date.now();clearTimeout(cSendT);cSendT=null;try{P.g.emit("tx",{answers:C.answers,talk:C.talk.map((t,i)=>t+(cRec&&i===C.cur?(Date.now()-cRecAt)/1000:0))})}catch(e){}}
-function cFinal(text){if(C.phase!=="ans"||cDone){$("cInterim").textContent="(답변 시간이 아니라서 기록하지 않았어요: "+text.trim().slice(0,60)+")";return}const i=C.cur;C.answers[i]=((C.answers[i]||"")+" "+text.trim()).trim();if(document.activeElement!==$("cAns"))$("cAns").value=C.answers[i];$("cInterim").textContent="";cSend();cRender()}
+function cFinal(text){text=fixSTT(text);if(C.phase!=="ans"||cDone){$("cInterim").textContent="(답변 시간이 아니라서 기록하지 않았어요: "+text.trim().slice(0,60)+")";return}const i=C.cur;C.answers[i]=((C.answers[i]||"")+" "+text.trim()).trim();if(document.activeElement!==$("cAns"))$("cAns").value=C.answers[i];$("cInterim").textContent="";cSend();cRender()}
 function cPartial(text){$("cInterim").textContent=text;if(P&&Date.now()-cPartT>400){cPartT=Date.now();try{P.g.emit("partial",{text:text.slice(0,500)})}catch(e){}}}
 function cState(on){if(cRec&&!on)C.talk[C.cur]=(C.talk[C.cur]||0)+(Date.now()-cRecAt)/1000;if(on&&!cRec)cRecAt=Date.now();cRec=on;
   $("cMic").classList.toggle("rec",on);$("cMic").textContent=on?"■ 녹음 중지":"● 녹음 시작";if(!on)cSend()}
@@ -1309,6 +1311,8 @@ function cGo(i){if(i<0||i>=C.titles.length||C.phase!=="ans")return;if(cRec){C.ta
   C.cur=i;cRender();cSend();try{P&&P.g.emit("go",{i})}catch(e){}}
 $("cMic").onclick=()=>{if(!dict)return;if(cRec){dict.stop().catch(()=>{});return}dict.start().catch(e=>{$("cInterim").textContent=(e&&e.code)==="not_granted"?"마이크·음성 인식 사용이 거부되었습니다. 브라우저 설정에서 허용해 주세요.":"녹음을 시작하지 못했습니다("+((e&&(e.code||e.message))||"알 수 없음")+"). 다시 눌러 보세요."})};
 $("cAns").oninput=e=>{C.answers[C.cur]=e.target.value;cSend();cStats()};
+aiFixBtn($("aiFixC"),$("aiFixMsg"),()=>C.answers[C.cur]||"",v=>{C.answers[C.cur]=v;$("cAns").value=v;cSend();cStats()},()=>C.qs[C.cur]||"");
+aiFixBtn($("aiFixH"),$("micState"),()=>S?S.qs[S.shown].ans||"":"",v=>{if(!S)return;S.qs[S.shown].ans=v;$("ans").value=v;stats();renderTabsLite()},()=>S?(S.qs[S.shown].q.question||""):"");
 $("cPrev").onclick=()=>cGo(C.cur-1);$("cNext").onclick=()=>cGo(C.cur+1);
 $("cEnd").onclick=()=>ask("답변을 종료할까요?","태블릿에서 채점을 시작합니다.",()=>{if(cRec&&dict)dict.stop().catch(()=>{});cSendNow();camFinishMic();setTimeout(()=>{try{P&&P.g.emit("finish",{})}catch(e){}},300)});
 $("cVidIn").onchange=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;e.target.value="";
@@ -1478,6 +1482,23 @@ const DICT_MSG={nostart:"음성 인식이 시작되지 않아요. 다른 앱이 
   flapping:"음성 인식이 자꾸 끊겨요. Chrome으로 열어 보거나, 마이크 설정을 확인해 주세요.",
   silent:"듣는 중인데 아직 말소리가 잡히지 않아요. 마이크 입력 장치와 음량을 확인해 주세요."};
 const dictMsg=r=>DICT_MSG[r]||(r&&r!=="hidden"?"받아쓰기 오류("+r+") · 다시 눌러 보세요":"");
+/* ---------- 받아쓰기 교정 ---------- */
+const STT_TERMS=["구상형","즉답형","교직적성","심층면접","생활지도","학교폭력","교육과정","자기주도","협동학습","개별화","맞춤형","인성교육","학부모","교우관계","학습지","프로젝트","수업 설계","배움 중심","과정 중심 평가","학생 주도","피드백","공동체","다문화","기초학력","진로교육","민주시민","회복적 생활교육","에듀테크","디지털 교과서"];
+const STT_FIX=[[/구\s*[상성]\s*[영명형엉]/g,"구상형"],[/[즉직]\s*[답닫]\s*[영명형엉]/g,"즉답형"],[/모듬/g,"모둠"],[/([첫둘셋넷])\s+째/g,"$1째"],[/학\s*폭/g,"학폭"],[/교\s*직\s*적\s*성/g,"교직적성"],[/(?<![가-힣])에듀\s*테크/g,"에듀테크"]];
+const reEsc=t=>t.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+function sttTerms(){const ks=[];try{if(S&&S.qs)for(const q of S.qs)for(const r of (q.q&&q.q.reqs)||[])for(const k of r.keys||[])if(typeof k==="string"&&k.replace(/\s/g,"").length>=3)ks.push(k)}catch(_){}return STT_TERMS.concat(ks)}
+function fixSTT(t){if(!t)return t;for(const[re,to]of STT_FIX)t=t.replace(re,to);
+  for(const term of sttTerms()){const chars=[...term.replace(/\s/g,"")];if(chars.length<3)continue;t=t.replace(new RegExp(chars.map(reEsc).join("\\s*"),"g"),term)}return t}
+async function aiFixText(text,question){const s=await getSample();if(!s)throw {message:"AI 연결이 필요해요 · 첫 화면에서 API 키를 넣어 주세요"};
+  const r=await s(`다음은 교직 심층면접(교원 임용 면접) 답변을 음성 인식으로 받아쓴 글입니다.\n음성 인식이 잘못 알아들은 단어를 문맥과 문제에 맞게 바로잡고, 띄어쓰기와 문장부호만 고치세요.\n- 내용을 더하거나 빼거나 요약하거나 문장을 다듬지 마세요. 말한 순서와 표현을 그대로 두세요.\n- 확실하지 않은 부분은 그대로 두세요.\n- 고친 글만 출력하세요. 설명이나 따옴표는 쓰지 마세요.\n\n[문제]\n${question||"(없음)"}\n\n[받아쓴 글]\n${text}`,{modelTier:"quick",cache:false});
+  const out=(r&&r.text||"").trim();if(!out)throw {message:"AI가 빈 답을 보냈어요"};return out}
+function aiFixBtn(btn,msgEl,get,set,question){let undo=null;btn.onclick=async()=>{
+  if(undo!=null){set(undo);undo=null;btn.textContent="✨ AI로 받아쓰기 다듬기";msgEl.textContent="되돌렸어요";return}
+  const t=get();if(!t.trim()){msgEl.textContent="다듬을 답변이 없어요";return}
+  btn.disabled=true;msgEl.textContent="AI가 잘못 적힌 말을 고치는 중…";
+  try{const out=await aiFixText(t,question());const before=t;if(get()!==before){msgEl.textContent="그사이 답변이 바뀌어서 적용하지 않았어요 · 다시 눌러 주세요";return}
+    set(out);undo=before;btn.textContent="↶ 다듬기 전으로";msgEl.textContent="고쳤어요 · 마음에 안 들면 되돌릴 수 있어요"}
+  catch(e){msgEl.textContent="⚠ "+((e&&e.message)||"다듬지 못했어요")}finally{btn.disabled=false}}}
 /* ---------- 기기 점검 ---------- */
 $("diagGo").onclick=async()=>{const out=$("diagOut"),lines=[];const ua=navigator.userAgent||"";
   const add=(ok,t)=>{lines.push((ok===true?"✅ ":ok===false?"❌ ":"ℹ️ ")+t);out.innerHTML=lines.map(esc).join("<br>")};
