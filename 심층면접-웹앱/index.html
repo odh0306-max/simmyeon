@@ -454,6 +454,12 @@ button.pri{border-radius:999px}
       </div>
       <p class="err" id="pErr"></p>
     </div>
+    <div class="card" id="diagCard"><div class="row" style="justify-content:space-between"><h3 style="margin:0">기기 점검</h3><button class="pri" id="diagGo">🔧 마이크·받아쓰기·카메라 점검</button></div>
+      <p class="note" style="margin:6px 0 0">이 기기에서 무엇이 되고 안 되는지 바로 알려 줘요. 점검 중에 "하나 둘 셋" 하고 소리 내어 말해 주세요.</p>
+      <div id="diagOut" class="hide" style="margin-top:10px;line-height:1.7"></div>
+      <div id="diagMeter" class="hide" style="height:10px;border-radius:6px;background:#eee;overflow:hidden;margin:6px 0"><i id="diagLv" style="display:block;height:100%;width:0;background:#2e7d32;transition:width .1s"></i></div>
+      <p id="diagSay" class="hide" style="font-weight:700;margin:6px 0"></p>
+      <button id="diagCopy" class="hide">결과 복사</button></div>
     <div class="card" id="histCard"><h3 style="margin:0 0 8px">기록</h3><div class="hist" id="hist"><span class="note">없음</span></div></div>
   </section>
 
@@ -608,7 +614,7 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-const APP_VER="18";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+const APP_VER="19";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
 function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
@@ -1465,13 +1471,50 @@ $("keySave").onclick=async()=>{const k=$("keyIn").value.trim()||store.get("sim-k
   catch(e){$("keyMsg").textContent="연결 실패: "+(e.message||"오류")}};
 $("keyDel").onclick=()=>{store.set("sim-key","");if(sample&&sample.isKey){sample=null;aiStat("no","AI 연결 안 됨 · claude.ai에서 열거나 API 키를 넣어 주세요")}$("keyMsg").textContent="키를 지웠습니다.";keyUI()};
 /* ---------- claude.ai 밖에서: 브라우저 음성 인식으로 받아쓰기 ---------- */
-const DICT_MSG={service:/Mac|iPad|iPhone/i.test(navigator.userAgent)?"애플 기기의 받아쓰기 기능이 꺼져 있어요. Mac: 시스템 설정 → 키보드 → 받아쓰기 켜기 / iPad·iPhone: 설정 → 일반 → 키보드 → 받아쓰기 활성화. 켠 뒤 새로고침해 주세요.":"이 브라우저에서 음성 인식 서비스를 쓸 수 없어요. Chrome으로 열어 주세요.",not_granted:"마이크·음성 인식이 막혀 있어요. 주소창 왼쪽 자물쇠 아이콘에서 마이크를 허용해 주세요.",
+const DICT_MSG={nostart:"음성 인식이 시작되지 않아요. 다른 앱이 마이크를 쓰고 있지 않은지 확인하고, 크롬(아이패드는 사파리)으로 다시 열어 주세요.",service:/Mac|iPad|iPhone/i.test(navigator.userAgent)?"애플 기기의 받아쓰기 기능이 꺼져 있어요. Mac: 시스템 설정 → 키보드 → 받아쓰기 켜기 / iPad·iPhone: 설정 → 일반 → 키보드 → 받아쓰기 활성화. 켠 뒤 새로고침해 주세요.":"이 브라우저에서 음성 인식 서비스를 쓸 수 없어요. Chrome으로 열어 주세요.",not_granted:"마이크·음성 인식이 막혀 있어요. 주소창 왼쪽 자물쇠 아이콘에서 마이크를 허용해 주세요.",
   network:"음성 인식 서버에 연결하지 못했어요. 웨일·브레이브 같은 브라우저는 받아쓰기가 안 될 수 있어요. Chrome이나 Edge로 열어 주세요.",
   "audio-capture":"마이크를 찾지 못했어요. 마이크가 연결돼 있는지, 컴퓨터 소리 설정에서 입력 장치를 확인해 주세요.",
   "language-not-supported":"이 브라우저는 한국어 받아쓰기를 지원하지 않아요. Chrome으로 열어 주세요.",
   flapping:"음성 인식이 자꾸 끊겨요. Chrome으로 열어 보거나, 마이크 설정을 확인해 주세요.",
   silent:"듣는 중인데 아직 말소리가 잡히지 않아요. 마이크 입력 장치와 음량을 확인해 주세요."};
 const dictMsg=r=>DICT_MSG[r]||(r&&r!=="hidden"?"받아쓰기 오류("+r+") · 다시 눌러 보세요":"");
+/* ---------- 기기 점검 ---------- */
+$("diagGo").onclick=async()=>{const out=$("diagOut"),lines=[];const ua=navigator.userAgent||"";
+  const add=(ok,t)=>{lines.push((ok===true?"✅ ":ok===false?"❌ ":"ℹ️ ")+t);out.innerHTML=lines.map(esc).join("<br>")};
+  out.classList.remove("hide");$("diagCopy").classList.add("hide");$("diagGo").disabled=true;lines.length=0;
+  const br=/Edg\//.test(ua)?"Edge":/Whale/.test(ua)?"웨일":/SamsungBrowser/.test(ua)?"삼성 인터넷":/CriOS/.test(ua)?"크롬(iOS)":/FxiOS|Firefox/.test(ua)?"파이어폭스":/KAKAOTALK/.test(ua)?"카카오톡 안":/Chrome\//.test(ua)?"크롬":/Safari/.test(ua)?"사파리":"알 수 없음";
+  const ios=/iPad|iPhone|iPod/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1);
+  const solo=navigator.standalone===true||(window.matchMedia&&matchMedia("(display-mode: standalone)").matches);
+  add(null,`기기: ${ios?"아이패드/아이폰":/Android/.test(ua)?"안드로이드":/Mac/.test(ua)?"Mac":/Windows/.test(ua)?"Windows":"기타"} · 브라우저: ${br}${solo?" · 홈 화면 앱 모드":""} · 앱 버전 ${APP_VER}`);
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){add(false,"이 브라우저는 마이크·카메라를 쓸 수 없어요");}
+  else{
+    /* 카메라 */
+    try{const st=await navigator.mediaDevices.getUserMedia({video:true});const t=st.getVideoTracks()[0],q=t.getSettings?t.getSettings():{};add(true,`카메라 됨 (${q.width||"?"}×${q.height||"?"})`);st.getTracks().forEach(x=>x.stop())}
+    catch(e){add(false,"카메라 안 됨: "+(e.name==="NotAllowedError"?"허용이 거부됨 (주소창 자물쇠/설정에서 카메라 허용)":e.name==="NotFoundError"?"카메라를 찾지 못함":(e.name||e.message)))}
+    /* 마이크 소리 크기 */
+    try{const st=await navigator.mediaDevices.getUserMedia({audio:true});const AC=window.AudioContext||window.webkitAudioContext;let peak=0;
+      if(AC){const ac=new AC();try{await ac.resume()}catch(_){}const an=ac.createAnalyser();an.fftSize=1024;ac.createMediaStreamSource(st).connect(an);const buf=new Uint8Array(an.fftSize);
+        $("diagMeter").classList.remove("hide");$("diagSay").classList.remove("hide");$("diagSay").textContent="🎤 지금 \"하나 둘 셋\" 하고 말해 보세요… (마이크 소리 확인 4초)";
+        const t0=Date.now();await new Promise(ok=>{const f=()=>{an.getByteTimeDomainData(buf);let m=0;for(const v of buf)m=Math.max(m,Math.abs(v-128));peak=Math.max(peak,m);$("diagLv").style.width=Math.min(100,m/64*100)+"%";if(Date.now()-t0<4000)requestAnimationFrame(f);else ok()};f()});
+        try{ac.close()}catch(_){}}
+      st.getTracks().forEach(x=>x.stop());$("diagMeter").classList.add("hide");
+      add(peak>6?true:false,peak>6?`마이크 됨 (소리 크기 ${peak})`:`마이크는 켜졌지만 소리가 거의 안 들어와요 (크기 ${peak}) · 입력 장치/음량을 확인해 주세요`)}
+    catch(e){add(false,"마이크 안 됨: "+(e.name==="NotAllowedError"?"허용이 거부됨 (주소창 자물쇠/설정에서 마이크 허용)":e.name==="NotFoundError"?"마이크를 찾지 못함":(e.name||e.message)))}
+  }
+  /* 받아쓰기 */
+  const usesClaude=dict&&!dict.web;
+  if(usesClaude)add(true,"받아쓰기: Claude 받아쓰기 사용 중");
+  else{const d=makeWebDict();
+    if(!d)add(false,"받아쓰기 안 됨: 이 브라우저에는 음성 인식 기능이 없어요"+(ios?" · 아이패드/아이폰은 사파리에서만 돼요":" · 크롬이나 Edge로 열어 주세요"));
+    else{let got="",err="";$("diagSay").classList.remove("hide");$("diagSay").textContent="🗣 이제 받아쓰기 확인 (8초) · \"하나 둘 셋\" 하고 말해 보세요…";
+      d.onPartial(({text})=>{if(text)$("diagSay").textContent="🗣 들린 말: "+text});d.onFinal(({text})=>{got+=text+" ";$("diagSay").textContent="🗣 들린 말: "+got});d.onState(({reason})=>{if(reason&&reason!=="silent")err=reason});
+      try{await d.start();await new Promise(r=>setTimeout(r,8000))}catch(e){err=err||(e&&(e.code||e.message))||"start"}
+      try{await d.stop()}catch(_){}await new Promise(r=>setTimeout(r,600));
+      if(got.trim())add(true,"받아쓰기 됨: \""+got.trim().slice(0,60)+"\"");
+      else if(err)add(false,"받아쓰기 안 됨: "+(dictMsg(err)||err));
+      else add(false,"받아쓰기가 켜졌지만 아무 말도 못 알아들었어요"+(ios?" · 설정 → 일반 → 키보드 → 받아쓰기가 켜져 있는지 확인해 주세요":" · 마이크 입력 장치를 확인해 주세요"))}}
+  $("diagSay").classList.add("hide");$("diagGo").disabled=false;$("diagGo").textContent="🔧 다시 점검";$("diagCopy").classList.remove("hide");
+  $("diagCopy").onclick=()=>{const t=lines.join("\n");(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>$("diagCopy").textContent="복사됨 ✓",()=>prompt("결과",t))}};
 function makeWebDict(){
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;
   let rec=null,want=false,cbP=()=>{},cbF=()=>{},cbS=()=>{};
@@ -1485,7 +1528,7 @@ function makeWebDict(){
         const now=Date.now();ends=ends.filter(t=>now-t<10000);ends.push(now);
         if(ends.length>6&&!heard){fail("flapping");return}
         try{rec.start()}catch(_){fail("restart")}};
-      try{rec.start()}catch(e){fail(e&&e.name||"start")}})},
+      try{rec.start()}catch(e){fail(e&&e.name||"start");return}setTimeout(()=>{if(!started&&want){try{rec.abort()}catch(_){}fail("nostart")}},6000)})},
     stop(){want=false;try{rec&&rec.stop()}catch(_){}return Promise.resolve()}};
   return d}
 renderHist();
