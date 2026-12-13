@@ -408,6 +408,7 @@ button.pri{border-radius:999px}
 <main class="wrap">
   <!-- 시작 -->
   <section id="vStart">
+    <div id="inappWarn" class="card hide" style="border:2px solid #e53935"><b>앱 안 브라우저로 열려 있어요</b><p class="note" style="margin:6px 0 10px">카카오톡·네이버 같은 앱 안에서는 마이크·카메라·받아쓰기가 막혀 아무것도 안 될 수 있어요. Chrome이나 Safari로 열어 주세요.</p><div class="row" style="gap:8px"><button class="pri" id="inappOpen">브라우저로 열기</button><button id="inappCopy">주소 복사</button></div></div>
     <div class="card hero2">
       <span class="kick">초등 임용 2차 · 교직적성 심층면접</span>
       <h2 class="ht">오늘의 모의 면접</h2>
@@ -703,7 +704,7 @@ function startPhase(p){
   $("skip").textContent=p==="prep"?"구상 끝내고 답변 시작":"답변 종료";
   $("memoWrap").classList.toggle("hide",p!=="prep");$("ansWrap").classList.toggle("hide",p==="prep");
   if(p==="ans"){S.prepUsed=(Date.now()-S.t0)/1000;const img=padImage();$("memoImg").classList.toggle("hide",!img);if(img)$("memoImg").src=img;
-    $("memoView").textContent=S.memo||(img?"":"(구상지에 쓴 내용이 없습니다)");S.ansStart=Date.now();if(!(P&&P.role==="host"&&P.peer)){if(camStream)camStart();else if(!$("camBox").classList.contains("hide"))camOn()}}
+    $("memoView").textContent=S.memo||(img?"":"(구상지에 쓴 내용이 없습니다)");S.ansStart=Date.now();if(!(P&&P.role==="host"&&P.peer)){if(dict&&!recOn)dict.start().catch(()=>{$("micState").textContent="● 녹음 시작을 눌러 주세요"});if(camStream)camStart();else if(!$("camBox").classList.contains("hide"))camOn()}}
   if(p==="prep"){strokes=[];memoMode(false);requestAnimationFrame(sizePad)}
   if(p==="ans"&&!(P&&P.role==="host"&&P.peer))judgesOn();else judgesOff();renderTabs();renderPaper();clearInterval(tick);tick=setInterval(upd,250);upd();hostSync();
 }
@@ -1216,7 +1217,19 @@ const pc=()=>{const c=$("pCode").value.replace(/\D/g,"");if(c.length!==4){$("pEr
 let joinRole="mic";
 for(const id of["rMic"])$(id).onclick=()=>{joinRole=$(id).dataset.r;for(const x of document.querySelectorAll(".role"))x.classList.toggle("on",x.id===id);
   $("joinLbl").textContent="받아쓰기 + 촬영 기기로 연결 · 태블릿에 나온 숫자";$("joinBox").classList.remove("hide");$("pErr").textContent="";$("pCode").focus()};
-$("pJoin").onclick=()=>{const c=pc();if(c)joinPair(joinRole,c)};
+$("pJoin").onclick=()=>{const c=pc();if(!c)return;
+  /* 버튼을 누른 이 순간에 마이크·카메라 허락을 받아 둠(나중에 자동으로 켤 때 막히지 않게) */
+  if(joinRole==="mic"&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){
+    navigator.mediaDevices.getUserMedia({audio:true}).then(st=>st.getTracks().forEach(t=>t.stop())).catch(()=>{});
+    if(!$("camBox").classList.contains("hide")&&!camStream)camOn()}
+  joinPair(joinRole,c)};
+/* 앱 안 브라우저(카카오톡 등) 안내 */
+(()=>{const ua=navigator.userAgent||"";if(!/KAKAOTALK|NAVER\(inapp|DaumApps|Instagram|FBAN|FBAV|Line\/|everytimeApp|Whale\/.*inapp|; wv\)/i.test(ua))return;
+  $("inappWarn").classList.remove("hide");const url=location.href,android=/Android/i.test(ua);
+  $("inappOpen").onclick=()=>{if(/KAKAOTALK/i.test(ua))location.href="kakaotalk://web/openExternal?url="+encodeURIComponent(url);
+    else if(android)location.href="intent://"+url.replace(/^https?:\/\//,"")+"#Intent;scheme=https;package=com.android.chrome;end";
+    else $("inappOpen").textContent="오른쪽 아래 ⋯ 메뉴에서 'Safari로 열기'를 눌러 주세요"};
+  $("inappCopy").onclick=()=>{(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>$("inappCopy").textContent="복사됨 ✓",()=>prompt("주소를 복사하세요",url))}})();
 $("pCode").addEventListener("keydown",e=>{if(e.key==="Enter")$("pJoin").click()});
 $("pLeave").onclick=()=>{try{P&&P.g.leave&&P.g.leave()}catch(e){}P=null;pairUI();if(!$("vMic").classList.contains("hide")){$("vMic").classList.add("hide");document.querySelector("main").classList.remove("hide")}};
 
@@ -1233,7 +1246,7 @@ let C={phase:"wait",left:0,free:false,at:0,cur:0,titles:[],qs:[],answers:[],talk
 function showMic(){const card=$("vMic").querySelector(".card");card.insertBefore($("judgeBar"),card.firstChild);card.insertBefore($("camBox"),card.querySelector(".cvid"));
   if(!$("camBox").classList.contains("hide"))$("cVidHint").textContent="카메라를 켜 두면 답변 시간이 시작될 때 자동으로 녹화하고, 답변이 끝나면 앞 10분을 채점해 태블릿으로 보냅니다. 미리 찍은 영상을 올려도 돼요.";
   document.querySelector("main").classList.add("hide");$("vMic").classList.remove("hide");$("clock").classList.add("hide");$("vMic").classList.toggle("camonly",P&&P.role==="cam");
-  if(!dict){$("cMic").textContent="받아쓰기 사용 불가 · 직접 입력";}
+  if(!dict){$("cMic").textContent="받아쓰기 사용 불가 · 직접 입력";$("cInterim").textContent="이 브라우저는 받아쓰기를 지원하지 않아요. 노트북은 Chrome, 아이폰은 Safari로 열어 주세요."}
   clearInterval(cTick);cTick=setInterval(cClock,250);cRender()}
 function cOnState(d){if(!d||typeof d!=="object")return;
   const prevPhase=C.phase;setTimeout(()=>cPhaseFx(prevPhase),0);
@@ -1271,7 +1284,7 @@ function cState(on){if(cRec&&!on)C.talk[C.cur]=(C.talk[C.cur]||0)+(Date.now()-cR
   $("cMic").classList.toggle("rec",on);$("cMic").textContent=on?"■ 녹음 중지":"● 녹음 시작";if(!on)cSend()}
 function cGo(i){if(i<0||i>=C.titles.length||C.phase!=="ans")return;if(cRec){C.talk[C.cur]=(C.talk[C.cur]||0)+(Date.now()-cRecAt)/1000;cRecAt=Date.now()}
   C.cur=i;cRender();cSend();try{P&&P.g.emit("go",{i})}catch(e){}}
-$("cMic").onclick=()=>{if(!dict)return;if(cRec){dict.stop().catch(()=>{});return}dict.start().catch(e=>{$("cInterim").textContent=(e&&e.code)==="not_granted"?"마이크 사용이 거부되었습니다. 직접 입력해 주세요.":"녹음을 시작하지 못했습니다. 다시 눌러 보세요."})};
+$("cMic").onclick=()=>{if(!dict)return;if(cRec){dict.stop().catch(()=>{});return}dict.start().catch(e=>{$("cInterim").textContent=(e&&e.code)==="not_granted"?"마이크·음성 인식 사용이 거부되었습니다. 브라우저 설정에서 허용해 주세요.":"녹음을 시작하지 못했습니다("+((e&&(e.code||e.message))||"알 수 없음")+"). 다시 눌러 보세요."})};
 $("cAns").oninput=e=>{C.answers[C.cur]=e.target.value;cSend();cStats()};
 $("cPrev").onclick=()=>cGo(C.cur-1);$("cNext").onclick=()=>cGo(C.cur+1);
 $("cEnd").onclick=()=>ask("답변을 종료할까요?","태블릿에서 채점을 시작합니다.",()=>{if(cRec&&dict)dict.stop().catch(()=>{});cSendNow();camFinishMic();setTimeout(()=>{try{P&&P.g.emit("finish",{})}catch(e){}},300)});
@@ -1282,8 +1295,8 @@ function cPauseFx(p){if(p){cWasRec=!!(cRec&&dict);if(cWasRec)dict.stop().catch((
   else{try{camRec&&camRec.state==="paused"&&camRec.resume()}catch(_){}if(C.phase==="ans"&&!cDone)judgesOn();if(cWasRec&&dict)dict.start().catch(()=>{});cWasRec=false}cRender()}
 $("cPause").onclick=()=>{try{P&&P.g.emit("pause",{})}catch(e){}};
 function cPhaseFx(prev){const now=C.phase==="ans"&&!cDone;
-  if(now&&prev!=="ans"){judgesOn();if(!$("camBox").classList.contains("hide")){if(camStream)camStart();else camOn()}}
-  if(!now&&prev==="ans"){judgesOff();if(C.phase==="wait"){camOff()}else camFinishMic()}
+  if(now&&prev!=="ans"){if(dict&&!cRec)dict.start().catch(()=>{$("cInterim").textContent="받아쓰기가 자동으로 켜지지 않았어요 · ● 녹음 시작을 눌러 주세요"});judgesOn();if(!$("camBox").classList.contains("hide")){if(camStream)camStart();else camOn()}}
+  if(!now&&prev==="ans"){if(cRec&&dict)dict.stop().catch(()=>{});judgesOff();if(C.phase==="wait"){camOff()}else camFinishMic()}
   if(C.phase==="wait"&&prev!=="wait"){if(cRec&&dict)dict.stop().catch(()=>{});cDone=false;C.paused=false;cRender()}}
 function micSendAtt(x){if(!x)return;renderAtt(x.r,x.dur);let s=0;for(const k in x.r.scores)s+=num(x.r.scores[k]);
   try{P&&P.g.emit("att",{r:x.r,dur:x.dur})}catch(_){}$("cVidMsg").textContent=`${x.r.kind==="voice"?"음성 태도":"태도"} ${Math.round(s)}점 · 태블릿으로 보냈습니다`}
@@ -1439,10 +1452,10 @@ function makeWebDict(){
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;
   let rec=null,want=false,cbP=()=>{},cbF=()=>{},cbS=()=>{};
   const d={onPartial:f=>cbP=f,onFinal:f=>cbF=f,onState:f=>cbS=f,web:true,
-    start(){return new Promise((ok,no)=>{want=true;rec=new SR();rec.lang="ko-KR";rec.continuous=true;rec.interimResults=true;
-      rec.onstart=()=>{cbS({state:"listening"});ok()};
+    start(){return new Promise((ok,no)=>{want=true;let started=false;rec=new SR();rec.lang="ko-KR";rec.continuous=true;rec.interimResults=true;
+      rec.onstart=()=>{started=true;cbS({state:"listening"});ok()};
       rec.onresult=e=>{let it="";for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)cbF({text:r[0].transcript});else it+=r[0].transcript}cbP({text:it})};
-      rec.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){want=false;cbS({state:"idle"});no({code:"not_granted"})}};
+      rec.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){want=false;cbS({state:"idle"});no({code:"not_granted"})}else if(!started&&e.error!=="no-speech"&&e.error!=="aborted"){want=false;cbS({state:"idle"});no({code:e.error||"error"})}};
       rec.onend=()=>{if(want){try{rec.start()}catch(_){want=false;cbS({state:"idle"})}}else cbS({state:"idle"})};
       try{rec.start()}catch(e){no(e)}})},
     stop(){want=false;try{rec&&rec.stop()}catch(_){}return Promise.resolve()}};
