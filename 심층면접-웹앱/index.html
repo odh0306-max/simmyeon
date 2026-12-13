@@ -608,7 +608,7 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-const APP_VER="15";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+const APP_VER="16";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
 function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
@@ -622,7 +622,7 @@ getSample().then(s=>{samplePending=false;
 (async()=>{try{dict=await window.claude?.use("dictation")}catch(e){dict=null}if(!dict)dict=makeWebDict();
   if(dict){dict.onPartial(({text})=>{if(P&&P.role==="mic"){cPartial(text);return}$("interim").textContent=text});
     dict.onFinal(({text})=>{if(P&&P.role==="mic"){cFinal(text);return}if(!S)return;const q=S.qs[S.cur];q.ans=(q.ans?q.ans+" ":"")+text.trim();if(S.cur===S.shown)$("ans").value=q.ans;$("interim").textContent="";stats()});
-    dict.onState(({state,reason})=>{const on=state==="listening";if(P&&P.role==="mic"){cState(on);return}setRec(on);if(!on&&reason==="hidden")$("micState").textContent="창이 가려져 녹음이 멈췄습니다."})}
+    dict.onState(({state,reason})=>{const on=state==="listening";const msg=dictMsg(reason);if(P&&P.role==="mic"){cState(on);if(msg)$("cInterim").textContent="⚠ "+msg;return}if(msg)setTimeout(()=>{$("micState").textContent="⚠ "+msg},0);setRec(on);if(!on&&reason==="hidden")$("micState").textContent="창이 가려져 녹음이 멈췄습니다."})}
   micUI()})();
 
 function micUI(){const b=$("micBtn");if(!b)return;if(!dict){b.disabled=true;b.textContent="받아쓰기 사용 불가";$("micState").textContent="직접 입력해 주세요"}else if(!recOn){$("micState").textContent="녹음 대기"}}
@@ -1255,6 +1255,7 @@ let C={phase:"wait",left:0,free:false,at:0,cur:0,titles:[],qs:[],answers:[],talk
 function showMic(){const card=$("vMic").querySelector(".card");card.insertBefore($("judgeBar"),card.firstChild);card.insertBefore($("camBox"),card.querySelector(".cvid"));
   if(!$("camBox").classList.contains("hide"))$("cVidHint").textContent="카메라를 켜 두면 답변 시간이 시작될 때 자동으로 녹화하고, 답변이 끝나면 앞 10분을 채점해 태블릿으로 보냅니다. 미리 찍은 영상을 올려도 돼요.";
   document.querySelector("main").classList.add("hide");$("vMic").classList.remove("hide");$("clock").classList.add("hide");$("vMic").classList.toggle("camonly",P&&P.role==="cam");
+  if(dict&&dict.web&&(/Whale|OPR\/|SamsungBrowser|YaBrowser/i.test(navigator.userAgent)||navigator.brave))$("cInterim").textContent="⚠ 이 브라우저는 받아쓰기가 안 될 수 있어요. Chrome(또는 Edge)으로 여는 걸 권해요.";
   if(!dict){$("cMic").textContent="받아쓰기 사용 불가 · 직접 입력";$("cInterim").textContent="이 브라우저는 받아쓰기를 지원하지 않아요. 노트북은 Chrome, 아이폰은 Safari로 열어 주세요."}
   clearInterval(cTick);cTick=setInterval(cClock,250);cRender()}
 function cOnState(d){if(!d||typeof d!=="object")return;
@@ -1288,7 +1289,7 @@ function cStats(){const i=C.cur,talk=(C.talk[i]||0)+(cRec?(Date.now()-cRecAt)/10
 let cSendT=null,cSendAt=0;
 function cSend(){if(!P)return;const w=600-(Date.now()-cSendAt);if(w<=0){cSendNow();return}if(!cSendT)cSendT=setTimeout(()=>{cSendT=null;cSendNow()},w)}
 function cSendNow(){if(!P)return;cSendAt=Date.now();clearTimeout(cSendT);cSendT=null;try{P.g.emit("tx",{answers:C.answers,talk:C.talk.map((t,i)=>t+(cRec&&i===C.cur?(Date.now()-cRecAt)/1000:0))})}catch(e){}}
-function cFinal(text){if(C.phase!=="ans")return;const i=C.cur;C.answers[i]=((C.answers[i]||"")+" "+text.trim()).trim();if(document.activeElement!==$("cAns"))$("cAns").value=C.answers[i];$("cInterim").textContent="";cSend();cRender()}
+function cFinal(text){if(C.phase!=="ans"||cDone){$("cInterim").textContent="(답변 시간이 아니라서 기록하지 않았어요: "+text.trim().slice(0,60)+")";return}const i=C.cur;C.answers[i]=((C.answers[i]||"")+" "+text.trim()).trim();if(document.activeElement!==$("cAns"))$("cAns").value=C.answers[i];$("cInterim").textContent="";cSend();cRender()}
 function cPartial(text){$("cInterim").textContent=text;if(P&&Date.now()-cPartT>400){cPartT=Date.now();try{P.g.emit("partial",{text:text.slice(0,500)})}catch(e){}}}
 function cState(on){if(cRec&&!on)C.talk[C.cur]=(C.talk[C.cur]||0)+(Date.now()-cRecAt)/1000;if(on&&!cRec)cRecAt=Date.now();cRec=on;
   $("cMic").classList.toggle("rec",on);$("cMic").textContent=on?"■ 녹음 중지":"● 녹음 시작";if(!on)cSend()}
@@ -1458,16 +1459,27 @@ $("keySave").onclick=async()=>{const k=$("keyIn").value.trim()||store.get("sim-k
   catch(e){$("keyMsg").textContent="연결 실패: "+(e.message||"오류")}};
 $("keyDel").onclick=()=>{store.set("sim-key","");if(sample&&sample.isKey){sample=null;aiStat("no","AI 연결 안 됨 · claude.ai에서 열거나 API 키를 넣어 주세요")}$("keyMsg").textContent="키를 지웠습니다.";keyUI()};
 /* ---------- claude.ai 밖에서: 브라우저 음성 인식으로 받아쓰기 ---------- */
+const DICT_MSG={not_granted:"마이크·음성 인식이 막혀 있어요. 주소창 왼쪽 자물쇠 아이콘에서 마이크를 허용해 주세요.",
+  network:"음성 인식 서버에 연결하지 못했어요. 웨일·브레이브 같은 브라우저는 받아쓰기가 안 될 수 있어요. Chrome이나 Edge로 열어 주세요.",
+  "audio-capture":"마이크를 찾지 못했어요. 마이크가 연결돼 있는지, 컴퓨터 소리 설정에서 입력 장치를 확인해 주세요.",
+  "language-not-supported":"이 브라우저는 한국어 받아쓰기를 지원하지 않아요. Chrome으로 열어 주세요.",
+  flapping:"음성 인식이 자꾸 끊겨요. Chrome으로 열어 보거나, 마이크 설정을 확인해 주세요.",
+  silent:"듣는 중인데 아직 말소리가 잡히지 않아요. 마이크 입력 장치와 음량을 확인해 주세요."};
+const dictMsg=r=>DICT_MSG[r]||(r&&r!=="hidden"?"받아쓰기 오류("+r+") · 다시 눌러 보세요":"");
 function makeWebDict(){
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;
   let rec=null,want=false,cbP=()=>{},cbF=()=>{},cbS=()=>{};
   const d={onPartial:f=>cbP=f,onFinal:f=>cbF=f,onState:f=>cbS=f,web:true,
-    start(){return new Promise((ok,no)=>{want=true;let started=false;rec=new SR();rec.lang="ko-KR";rec.continuous=true;rec.interimResults=true;
-      rec.onstart=()=>{started=true;cbS({state:"listening"});ok()};
-      rec.onresult=e=>{let it="";for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)cbF({text:r[0].transcript});else it+=r[0].transcript}cbP({text:it})};
-      rec.onerror=e=>{if(e.error==="not-allowed"||e.error==="service-not-allowed"){want=false;cbS({state:"idle"});no({code:"not_granted"})}else if(!started&&e.error!=="no-speech"&&e.error!=="aborted"){want=false;cbS({state:"idle"});no({code:e.error||"error"})}};
-      rec.onend=()=>{if(want){try{rec.start()}catch(_){want=false;cbS({state:"idle"})}}else cbS({state:"idle"})};
-      try{rec.start()}catch(e){no(e)}})},
+    start(){return new Promise((ok,no)=>{want=true;let started=false,ends=[],heard=false;rec=new SR();rec.lang="ko-KR";rec.continuous=true;rec.interimResults=true;
+      const fail=code=>{want=false;cbS({state:"idle",reason:code});if(!started)no({code})};
+      rec.onstart=()=>{if(!started){started=true;ok();setTimeout(()=>{if(want&&!heard)cbS({state:"listening",reason:"silent"})},12000)}cbS({state:"listening"})};
+      rec.onresult=e=>{heard=true;let it="";for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)cbF({text:r[0].transcript});else it+=r[0].transcript}cbP({text:it})};
+      rec.onerror=e=>{const er=e.error||"error";if(er==="no-speech"||er==="aborted")return;fail(er==="service-not-allowed"?"not_granted":er==="not-allowed"?"not_granted":er)};
+      rec.onend=()=>{if(!want){cbS({state:"idle"});return}
+        const now=Date.now();ends=ends.filter(t=>now-t<10000);ends.push(now);
+        if(ends.length>6&&!heard){fail("flapping");return}
+        try{rec.start()}catch(_){fail("restart")}};
+      try{rec.start()}catch(e){fail(e&&e.name||"start")}})},
     stop(){want=false;try{rec&&rec.stop()}catch(_){}return Promise.resolve()}};
   return d}
 renderHist();
