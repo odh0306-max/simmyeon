@@ -179,7 +179,10 @@ header{background:var(--band);color:var(--ink);border-radius:0 0 28px 28px}
 .wbox{display:flex;align-items:center;gap:8px;background:var(--paper2);border-radius:999px;padding:4px 12px;min-height:40px}.wdot{width:28px;height:28px;display:grid;place-items:center}.wdot i{display:block;border-radius:50%;border:1.5px solid var(--mute)}#tW{width:110px;min-height:0;accent-color:var(--brand);padding:0;border:0}.wbox b{font-family:"Jua",sans-serif;font-weight:400;min-width:2ch;text-align:end}
 .pad{position:relative;border:2px solid var(--line);border-radius:20px;overflow:hidden;background:#fffdf8;
  background-image:linear-gradient(#e9eef8 1px,transparent 1px),linear-gradient(90deg,#e9eef8 1px,transparent 1px);background-size:24px 24px}
-.pad canvas{display:block;width:100%;height:min(62vh,520px);touch-action:none;cursor:crosshair}
+.pad canvas{display:block;width:100%;height:min(62vh,520px);touch-action:none;cursor:crosshair;-webkit-tap-highlight-color:transparent}
+#vExam,#padWrap,.pad,.tools{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#vExam textarea,#vExam input{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+body.drawing{-webkit-user-select:none;user-select:none}
 .edhead{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
 .legend{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);flex-wrap:wrap}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:6px}
@@ -773,6 +776,13 @@ pad.addEventListener("pointermove",e=>{if(!cur||e.pointerId!==cur.id)return;e.pr
 const endStroke=e=>{if(!cur||(e&&e.pointerId!==cur.id))return;if(e&&e.type==="pointerup"){cur.pts.push(raw(e))}redraw();cur=null};
 pad.addEventListener("pointerup",endStroke);pad.addEventListener("pointercancel",endStroke);
 pad.addEventListener("contextmenu",e=>e.preventDefault());
+/* iPad: 손가락·펜 터치가 스크롤·글자 선택·확대로 넘어가 선이 끊기지 않게 막기 */
+for(const t of ["touchstart","touchmove","touchend"])pad.addEventListener(t,e=>{if(e.cancelable)e.preventDefault()},{passive:false});
+pad.addEventListener("dblclick",e=>e.preventDefault());
+pad.addEventListener("pointerdown",()=>{document.body.classList.add("drawing");try{const g=getSelection();g&&g.removeAllRanges()}catch(_){}
+  if(document.activeElement&&document.activeElement!==document.body&&document.activeElement.blur)document.activeElement.blur()},true);
+for(const t of ["pointerup","pointercancel"])window.addEventListener(t,()=>document.body.classList.remove("drawing"));
+document.addEventListener("selectstart",e=>{if(document.body.classList.contains("drawing")||e.target.closest&&e.target.closest("#padWrap"))e.preventDefault()});
 const padRO=new ResizeObserver(sizePad);padRO.observe(pad);
 syncW();
 function memoMode(k){$("mPen").classList.toggle("on",!k);$("mKey").classList.toggle("on",k);$("padWrap").classList.toggle("hide",k);$("memo").classList.toggle("hide",!k);if(!k)sizePad()}
