@@ -318,6 +318,7 @@ button.pri{border-radius:999px}
 .pills button{min-height:38px;padding:0 16px;border:0;border-radius:999px;background:transparent;box-shadow:none!important;color:var(--mute);font-family:"Gowun Dodum",sans-serif;font-size:15px}
 .pills button.on{background:var(--paper);color:var(--ink);font-weight:700;box-shadow:0 2px 6px rgba(27,37,89,.12)!important}
 .pills button:disabled{opacity:.45;cursor:not-allowed}
+.hopen{cursor:pointer;border-radius:10px}.hopen:hover{background:var(--paper2)}.hgo{font-style:normal;font-weight:600;color:var(--accent,#c0392b);font-size:.85em;margin-left:6px;white-space:nowrap}
 .topicSel select{width:auto;max-width:100%;min-height:42px;border-radius:999px;padding:0 40px 0 16px;background-color:var(--paper2);border:0}
 .gobtn{width:100%;min-height:58px;font-size:20px;margin-top:16px}/* 결과 탭: 알약형 인덱스 */
 .rtabs{display:flex;gap:4px;padding:6px!important;margin:0 0 14px;border:0!important;border-radius:999px;background:var(--paper2)!important;box-shadow:0 8px 18px -14px rgba(27,37,89,.35);top:8px!important}
@@ -745,7 +746,7 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-const APP_VER="30";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+const APP_VER="31";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
 function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
@@ -1143,9 +1144,9 @@ $("result").addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.
 function clamp(v,max){v=Number(v)||0;return Math.max(0,Math.min(max,Math.round(v)))}
 function renderResult(res,meta,ai){
   const byId=Object.fromEntries((res.qs||[]).map(r=>[r.id,r]));
-  let total=0;const blocks=S.qs.map(q=>{
+  let total=0;const wSum=S.qs.reduce((a,q)=>a+(WEIGHT[q.id]||0),0)||1;const blocks=S.qs.map(q=>{
     const r=byId[q.id]||localScore(q);const sc={};let sum=0;for(const[k,,mx]of RUBRIC){sc[k]=clamp(r.scores&&r.scores[k],mx);sum+=sc[k]}
-    total+=sum*(WEIGHT[q.id]||0);r._sum=sum;r._sc=sc;return [q,r]});
+    total+=sum*(WEIGHT[q.id]||0)/wSum;r._sum=sum;r._sc=sc;return [q,r]});
   // 시간·말하기 보정
   const timeNote=[];let adj=0;
   if(!meta.all){adj-=5;timeNote.push("답하지 않은 문항이 있어 -5점")}
@@ -1153,7 +1154,7 @@ function renderResult(res,meta,ai){
   total=Math.max(0,Math.round(total+adj));
   const grade=total>=85?"우수":total>=70?"양호":total>=55?"보통":"보완 필요";
   const sumTalk=S.qs.reduce((a,q)=>a+q.m.talk,0);
-  lastResult={date:new Date().toLocaleString("ko-KR"),total,grade,topic:$("topic").value||"무작위",source:S.set.source};
+  lastResult={id:Date.now(),date:new Date().toLocaleString("ko-KR"),total,grade,topic:$("topic").value||"무작위",source:S.set.source,scope:(S.scope||"")};
   const hist=store.get("sim-hist",[]);hist.unshift(lastResult);store.set("sim-hist",hist.slice(0,30));
 
   const st=c=>{const s=String(c.status||"");return s.includes("미")?"no":s.includes("부분")?"mid":"ok"};
@@ -1183,8 +1184,9 @@ function renderResult(res,meta,ai){
     ${(r.keywords||[]).length?`<div class="kw">${r.keywords.map(k=>`<h5>${esc(k.head)}</h5><ul>${(k.items||[]).map(i=>`<li>${esc(i)}</li>`).join("")}</ul>`).join("")}</div>`:""}</details>`:""}
     </div>`;
   }
-  $("result").innerHTML=h;resultTabs();
+  $("result").innerHTML=h;resultTabs();curRes=lastResult.id;
   S.text=["심층면접 모의고사 결과 "+lastResult.date,"총점 "+total+"/100 ("+grade+")",...blocks.map(([q,r])=>`\n[${q.title}] ${r._sum}점\n발문: ${q.q.question}\n내 답변: ${q.ans}\n${r.model?"예시 답안: "+r.model:""}`)].join("\n");
+  saveRes(lastResult.id,{h,text:S.text});
   renderHist();
 }
 /* ---------- 태도 채점: 영상(시선·표정·자세·손동작·자신감) 또는 음성(말 이어가기·멈춤·안정감·빠르기) ---------- */
@@ -1297,17 +1299,29 @@ function renderAtt(r,dur){
   ${RB.map(([k,l,mx])=>`<div class="meter"><span>${l}</span><span class="t"><i style="width:${sc[k]/mx*100}%"></i></span><em>${sc[k]}/${mx}</em></div>${c[k]?`<p class="note" style="margin:0 0 6px">${esc(c[k])}</p>`:""}`).join("")}
   <div class="cols">${(r.good||[]).length?`<div><strong>잘한 점</strong><ul>${r.good.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}${(r.fix||[]).length?`<div><strong>고칠 점</strong><ul>${r.fix.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}</div>`;
   if(S)S.text=(S.text||"")+`\n\n[${nm}] ${sum}/100\n`+RB.map(([k,l,mx])=>`${l} ${sc[k]}/${mx} ${c[k]||""}`).join("\n");
-  if(lastResult){lastResult.att=sum;const h=store.get("sim-hist",[]);if(h[0]&&h[0].date===lastResult.date){h[0].att=sum;store.set("sim-hist",h);renderHist()}}
+  if(curRes){const h=store.get("sim-hist",[]);const e=h.find(x=>x.id===curRes);if(e){e.att=sum;store.set("sim-hist",h)}
+    const all=store.get("sim-res",{});if(all[curRes]){all[curRes].att=$("att").innerHTML;all[curRes].text=S?S.text:(all[curRes].text||"")+`\n\n[${nm}] ${sum}/100`;putRes(all)}renderHist()}
 }
+/* ---------- 지난 채점 결과 다시 보기 ---------- */
+let curRes=null,savedText="";
+function putRes(all){let ks=Object.keys(all).sort((a,b)=>b-a);
+  for(;;){try{localStorage.setItem("sim-res",JSON.stringify(Object.fromEntries(ks.map(k=>[k,all[k]]))));return}catch(e){if(ks.length<=1)return;ks=ks.slice(0,-1)}}}
+function saveRes(id,x){const all=store.get("sim-res",{});all[id]=x;const ks=Object.keys(all).sort((a,b)=>b-a).slice(0,20);putRes(Object.fromEntries(ks.map(k=>[k,all[k]])))}
+function openRes(id){const x=store.get("sim-res",{})[id];if(!x)return;
+  S=null;resetVid();curRes=+id;savedText=x.text||"";$("result").innerHTML=`<p class="note" style="margin:0 0 10px">📂 지난 채점 결과 · ${esc((store.get("sim-hist",[]).find(e=>e.id==id)||{}).date||"")}</p>`+x.h;resultTabs();
+  if(x.att)$("att").innerHTML=x.att;show("vResult")}
 function resetVid(){pendingAtt=null;if(vidURL)URL.revokeObjectURL(vidURL);vidURL=null;const au=$("aud");au.removeAttribute("src");au.classList.add("hide");const v=$("vid");v.removeAttribute("src");v.classList.add("hide");$("frames").innerHTML="";$("att").innerHTML="";$("vidMsg").textContent=KMSG}
 const DESK=matchMedia("(pointer:fine)").matches&&!/Android|iPhone|iPad|Mobi/i.test(navigator.userAgent)||/Windows|Macintosh|Linux x86/.test(navigator.userAgent)&&!("ontouchend" in document&&/Mac/.test(navigator.userAgent));
 const KMSG=DESK?"노트북은 Windows [카메라] 앱(Mac은 Photo Booth·음성 메모)으로 녹화한 뒤 이 버튼으로 올리면 앞 10분을 채점합니다":"버튼을 누르면 카메라·녹음 앱이 열립니다. 녹화를 마치면 앞 10분을 채점합니다";
 setTimeout(()=>{if($("vidMsg")&&!$("att").innerHTML)$("vidMsg").textContent=KMSG;if($("cVidHint"))$("cVidHint").textContent=DESK?"노트북: 답변 시간이 시작되면 Windows [카메라] 앱(Mac은 Photo Booth)으로 녹화를 켜 두세요. 이 창은 최소화하지 말고 옆에 두면 받아쓰기도 함께 됩니다. 끝나면 아래 버튼으로 올려 주세요.":"폰: 받아쓰기를 먼저 마친 뒤 아래 버튼으로 녹화하거나, 미리 찍어 둔 영상을 올리세요. 카메라 앱이 열려 있는 동안에는 받아쓰기가 멈춥니다.";for(const el of document.querySelectorAll(".kindLbl"))if(DESK)el.textContent=attKind==="video"?"녹화한 영상 올리기":"녹음한 파일 올리기"},0);
-$("copy").onclick=async()=>{try{await navigator.clipboard.writeText(S.text||"");$("copyMsg").textContent="복사했습니다."}catch(e){$("copyMsg").textContent="복사하지 못했습니다."}};
-$("again").onclick=()=>{S=null;resetVid();show("vStart")};
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText((S&&S.text)||savedText||"");$("copyMsg").textContent="복사했습니다."}catch(e){$("copyMsg").textContent="복사하지 못했습니다."}};
+$("again").onclick=()=>{S=null;curRes=null;resetVid();show("vStart")};
 
 function renderHist(){const h=store.get("sim-hist",[]);if(!h.length)return;
-  $("hist").innerHTML=h.slice(0,10).map(x=>`<div><span>${esc(x.date)} · ${esc(x.topic)} · ${esc(x.source)}</span><strong>${esc(x.total)}점 ${esc(x.grade)}${x.att!=null?" · 태도 "+esc(x.att):""}</strong></div>`).join("")}
+  const saved=store.get("sim-res",{});
+  $("hist").innerHTML=h.slice(0,20).map(x=>{const ok=x.id&&saved[x.id];return `<div${ok?` class="hopen" data-res="${x.id}" role="button" tabindex="0" title="결과 다시 보기"`:""}><span>${esc(x.date)} · ${esc(x.topic)} · ${esc(x.source)}</span><strong>${esc(x.total)}점 ${esc(x.grade)}${x.att!=null?" · 태도 "+esc(x.att):""}${ok?' <em class="hgo">다시 보기 ›</em>':""}</strong></div>`}).join("")}
+document.addEventListener("click",e=>{const d=e.target.closest&&e.target.closest("[data-res]");if(d)openRes(d.dataset.res)});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"){const d=e.target.closest&&e.target.closest("[data-res]");if(d)openRes(d.dataset.res)}});
 /* ---------- 듀얼 모드: 태블릿(문제·메모) ↔ 노트북/폰(녹음) ---------- */
 let P=null,lastSync=0,roomNS=null;
 const str=(v,n)=>typeof v==="string"?v.slice(0,n):"";
