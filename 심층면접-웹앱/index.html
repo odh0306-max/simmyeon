@@ -425,12 +425,15 @@ button.pri{border-radius:999px}
       <div class="fld"><span class="fl">문항</span>
         <div class="pills" data-for="src"><button data-v="ai" id="segAi">AI가 새로 출제</button><button data-v="bank">문제은행</button></div></div>
       <div class="fld"><span class="fl">시간</span>
-        <div class="pills" data-for="mode"><button data-v="real">실전 10+10분</button><button data-v="free">연습 · 제한 없음</button></div></div>
+        <div class="pills" data-for="mode"><button data-v="real" id="modeReal">실전 10+10분</button><button data-v="free">타이머 없이 연습</button></div></div>
+      <div class="fld"><span class="fl">문항</span>
+        <div class="pills" data-for="scope"><button data-v="all">전체 (구상형+즉답형)</button><button data-v="g">구상형만</button><button data-v="j">즉답형만</button></div></div>
       <div class="fld"><span class="fl">주제</span>
         <label class="topicSel"><select id="topic">
             <option value="">무작위</option><option>다문화·이주배경 학생</option><option>디지털·AI 활용 수업</option><option>학급 갈등·관계 회복</option><option>기초학력·맞춤형 지도</option><option>학부모 소통·협력</option><option>동료 교사 협력·전문성</option><option>생활지도·교권</option><option>정서·행동 위기 학생</option><option>통합교육·특수교육대상학생</option><option>학교폭력 예방</option><option>생태전환·민주시민 교육</option>
           </select></label></div>
       <select id="src" class="hide" aria-hidden="true"><option value="ai">AI 새 문항 생성</option><option value="bank">내장 문제은행</option></select>
+      <select id="scope" class="hide" aria-hidden="true"><option value="all">전체</option><option value="g">구상형만</option><option value="j">즉답형만</option></select>
       <select id="mode" class="hide" aria-hidden="true"><option value="real">실전</option><option value="free">연습</option></select>
       <label class="note" style="display:flex;gap:8px;align-items:center;justify-content:center;margin:4px 0 10px"><input type="checkbox" id="extRec"> 클로바노트 등으로 녹음 (답변 시작 전 대기 · 끝나고 붙여넣기)</label>
       <button class="pri big gobtn" id="go">모의고사 시작</button>
@@ -629,7 +632,7 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-const APP_VER="24";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+const APP_VER="25";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
 function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
@@ -719,16 +722,25 @@ function show(v){if(v!=="vExam"&&document.body.classList.contains("padBig")){doc
 $("go").onclick=async()=>{
   $("go").disabled=true;$("genErr").textContent="";
   const set=await generate();$("go").disabled=false;$("genMsg").textContent="";
-  S={set,mode:$("mode").value,phase:"prep",cur:0,shown:0,memo:"",
-     qs:[{id:"g",kind:"구상형",title:"구상형",q:set.g,ans:"",talk:0},...set.j.map((x,i)=>({id:"j"+(i+1),kind:"즉답형",title:"즉답형 "+(i+1),q:x,ans:"",talk:0}))],
+  const scope=$("scope").value;let qs=[{id:"g",kind:"구상형",title:"구상형",q:set.g,ans:"",talk:0},...set.j.map((x,i)=>({id:"j"+(i+1),kind:"즉답형",title:"즉답형 "+(i+1),q:x,ans:"",talk:0}))];
+  if(scope==="g")qs=qs.slice(0,1);if(scope==="j")qs=qs.slice(1);
+  S={set,mode:$("mode").value,scope,phase:"prep",cur:0,shown:0,memo:"",qs,lim:LIMS[scope]||LIMS.all,
      t0:Date.now(),prepUsed:0,ansStart:0};
-  $("memo").value="";show("vExam");startPhase("prep");if(!$("camBox").classList.contains("hide")&&!camStream)camOn();
+  $("memo").value="";show("vExam");startPhase("prep");if(scope==="j")goAnswer();if(!$("camBox").classList.contains("hide")&&!camStream)camOn();
 };
 let tick=null;
+/* 문항 범위별 시간(초): 전체 = 구상 10분 + 평가 10분, 구상형만 = 구상 10분 + 답변 5분, 즉답형만 = 구상 없이 답변 5분 */
+const LIMS={all:{prep:600,ans:600},g:{prep:600,ans:300},j:{prep:0,ans:300}};
+const limOf=ph=>S&&S.lim&&S.lim[ph]!=null?S.lim[ph]:600;
+const syncModeLabel=()=>{const l=LIMS[$("scope").value]||LIMS.all;$("modeReal").textContent="실전 "+(l.prep?l.prep/60+"+":"")+l.ans/60+"분"};
+$("scope").value=store.get("sim-scope","all");$("mode").value=store.get("sim-mode",$("mode").value)||"real";
+document.querySelector('.pills[data-for="scope"]').addEventListener("click",()=>setTimeout(()=>{store.set("sim-scope",$("scope").value);syncModeLabel()},0));
+document.querySelector('.pills[data-for="mode"]').addEventListener("click",()=>setTimeout(()=>store.set("sim-mode",$("mode").value),0));
+setTimeout(()=>{syncModeLabel();syncPills()},0);
 function startPhase(p){
   S.phase=p;S.phaseStart=Date.now();
   $("clock").classList.remove("hide");
-  $("phase").textContent=p==="prep"?"구상 시간":"평가 시간 (3문항)";
+  $("phase").textContent=p==="prep"?"구상 시간":"평가 시간 ("+S.qs.length+"문항)";
   $("skip").textContent=p==="prep"?"구상 끝내고 답변 시작":"답변 종료";
   $("memoWrap").classList.toggle("hide",p!=="prep");$("ansWrap").classList.toggle("hide",p==="prep");
   if(p==="ans"){S.prepUsed=(Date.now()-S.t0)/1000;const img=padImage();$("memoImg").classList.toggle("hide",!img);if(img)$("memoImg").src=img;
@@ -764,7 +776,7 @@ $("pasteGo").onclick=()=>{if(!S)return;const used=(S.pasteAt-S.ansStart)/1000;
 function pauseExam(){if(!S||S.paused||!["prep","ans"].includes(S.phase))return;S.paused=Date.now();clearInterval(tick);
   S.wasRec=!!(recOn&&dict);if(S.wasRec)dict.stop().catch(()=>{});
   try{camRec&&camRec.state==="recording"&&camRec.pause()}catch(_){}judgesOff();
-  const el=(S.paused-S.phaseStart)/1000,left=S.mode==="free"?el:Math.max(0,600-el);
+  const el=(S.paused-S.phaseStart)/1000,left=S.mode==="free"?el:Math.max(0,limOf(S.phase)-el);
   $("pausePh").textContent=S.phase==="prep"?"구상 시간":"평가 시간";$("pauseLeft").textContent=(S.mode==="free"?"+":"")+fmtT(left);
   $("pauseOv").classList.remove("hide");document.body.classList.remove("padBig");hostSync()}
 function resumeExam(){if(!S||!S.paused)return;const d=Date.now()-S.paused;S.phaseStart+=d;S.t0+=d;if(S.ansStart)S.ansStart+=d;S.paused=0;
@@ -779,7 +791,7 @@ function quitExam(){if(!S||S.phase==="done")return;ask("시험을 그만둘까�
   show("vStart")})}
 $("pauseBtn").onclick=pauseExam;$("resumeBtn").onclick=resumeExam;$("quitBtn").onclick=quitExam;$("quitBtn2").onclick=quitExam;
 function upd(){if(P&&P.role==="host"&&Date.now()-lastSync>3000)hostSync();
-  if(!S||S.paused)return;const lim=600,el=(Date.now()-S.phaseStart)/1000;
+  if(!S||S.paused)return;const lim=limOf(S.phase),el=(Date.now()-S.phaseStart)/1000;
   const free=S.mode==="free";const left=free?el:Math.max(0,lim-el);
   const m=Math.floor(left/60),s=Math.floor(left%60);
   $("time").textContent=(free?"+":"")+String(m).padStart(2,"0")+":"+String(s).padStart(2,"0");
@@ -1035,7 +1047,7 @@ function renderResult(res,meta,ai){
   let h=`<div class="card sum" style="margin-top:0">
   <div class="sumtop"><div class="ring" style="--p:${total}"><b>${total}</b><span>${esc(grade)}</span></div>
   <div class="qchips">${blocks.map(([q,r])=>`<button class="qchip" data-go="q-${q.id}"><span>${esc(q.title)}</span><b>${r._sum}<small>점</small></b><em>${reqStat(r)}</em></button>`).join("")}</div></div>
-  <p class="note" style="margin:10px 0 0">${ai?"AI 채점":"간이 채점"+(aiErr?" ("+esc(aiErr)+")":"")} · 답변 ${fmt(meta.used)} / 10:00${timeNote.length?" · "+esc(timeNote.join(", ")):""}</p>
+  <p class="note" style="margin:10px 0 0">${ai?"AI 채점":"간이 채점"+(aiErr?" ("+esc(aiErr)+")":"")} · 답변 ${fmt(meta.used)}${S&&S.mode==="free"?" (시간 제한 없음)":" / "+fmt(limOf("ans"))}${timeNote.length?" · "+esc(timeNote.join(", ")):""}</p>
   ${next.length?`<div class="next"><strong>먼저 고칠 점</strong><ol>${next.map(x=>`<li>${esc(x)}</li>`).join("")}</ol></div>`:""}
   ${res.overall?`<details><summary>총평</summary><p>${esc(res.overall)}</p></details>`:""}</div>`;
 
@@ -1304,7 +1316,7 @@ $("pLeave").onclick=()=>{try{P&&P.g.leave&&P.g.leave()}catch(e){}P=null;pairUI()
 /* 태블릿 → 녹음 기기: 항상 전체 상태를 보냄 */
 function hostSync(){if(!P||P.role!=="host"||!S)return;lastSync=Date.now();
   const el=((S.paused||Date.now())-S.phaseStart)/1000,free=S.mode==="free";
-  const o={v:APP_VER,phase:S.phase,paused:!!S.paused,free,left:free?el:Math.max(0,600-el),cur:S.cur,titles:S.qs.map(q=>q.title),qs:S.qs.map(q=>q.q.question||"")};
+  const o={v:APP_VER,phase:S.phase,paused:!!S.paused,free,left:free?el:Math.max(0,limOf(S.phase)-el),cur:S.cur,titles:S.qs.map(q=>q.title),qs:S.qs.map(q=>q.q.question||"")};
   if(P.full){o.answers=S.qs.map(q=>q.ans);o.talk=S.qs.map(q=>q.talk);P.full=false}
   try{P.g.emit("state",o)}catch(e){}}
 function hostDone(){if(P&&P.role==="host")try{P.g.emit("done",{})}catch(e){}}
