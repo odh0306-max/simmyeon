@@ -478,6 +478,12 @@ button.pri{border-radius:999px}
       <div id="diagMeter" class="hide" style="height:10px;border-radius:6px;background:#eee;overflow:hidden;margin:6px 0"><i id="diagLv" style="display:block;height:100%;width:0;background:#2e7d32;transition:width .1s"></i></div>
       <p id="diagSay" class="hide" style="font-weight:700;margin:6px 0"></p>
       <button id="diagCopy" class="hide">결과 복사</button></div>
+    <div class="card" id="syncCard"><h3 style="margin:0 0 8px">계정 동기화</h3>
+      <div id="syncOff" class="note">계정 기능이 아직 준비되지 않았어요.</div>
+      <div id="syncOut" class="hide"><p class="note" style="margin:0 0 10px">Google 계정으로 로그인하면 채점 기록이 계정에 저장돼서 아이패드·노트북 어디서 열어도 똑같이 보여요.</p><button class="pri" id="fbIn">Google로 로그인</button></div>
+      <div id="syncIn" class="hide"><div class="row" style="justify-content:space-between"><span><b id="fbWho"></b> <span class="note" id="fbStat"></span></span><button id="fbOut">로그아웃</button></div>
+        <label class="note" style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="fbKeys"> API 키도 계정에 저장해서 다른 기기에서 자동으로 쓰기</label></div>
+      <p class="note" id="fbMsg" style="margin:6px 0 0"></p></div>
     <div class="card" id="histCard"><h3 style="margin:0 0 8px">기록</h3><div class="hist" id="hist"><span class="note">없음</span></div></div>
   </section>
 
@@ -566,6 +572,7 @@ button.pri{border-radius:999px}
 
 <div class="modal hide" id="modal"><div><h3 id="mT" style="margin-top:0"></h3><p id="mB"></p><div class="row"><button class="pri" id="mOk">확인</button><button id="mNo">취소</button></div></div></div>
 
+<script src="fb-config.js"></script>
 <script>
 {
 /* ---------- 내장 문제은행 (교재 출제 유형을 본뜬 자체 제작 문항) ---------- */
@@ -746,7 +753,7 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-const APP_VER="31";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+const APP_VER="32";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
 function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
@@ -1300,13 +1307,44 @@ function renderAtt(r,dur){
   <div class="cols">${(r.good||[]).length?`<div><strong>잘한 점</strong><ul>${r.good.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}${(r.fix||[]).length?`<div><strong>고칠 점</strong><ul>${r.fix.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}</div>`;
   if(S)S.text=(S.text||"")+`\n\n[${nm}] ${sum}/100\n`+RB.map(([k,l,mx])=>`${l} ${sc[k]}/${mx} ${c[k]||""}`).join("\n");
   if(curRes){const h=store.get("sim-hist",[]);const e=h.find(x=>x.id===curRes);if(e){e.att=sum;store.set("sim-hist",h)}
-    const all=store.get("sim-res",{});if(all[curRes]){all[curRes].att=$("att").innerHTML;all[curRes].text=S?S.text:(all[curRes].text||"")+`\n\n[${nm}] ${sum}/100`;putRes(all)}renderHist()}
+    const all=store.get("sim-res",{});if(all[curRes]){all[curRes].att=$("att").innerHTML;all[curRes].text=S?S.text:(all[curRes].text||"")+`\n\n[${nm}] ${sum}/100`;putRes(all);cloudPut(curRes)}renderHist()}
 }
 /* ---------- 지난 채점 결과 다시 보기 ---------- */
 let curRes=null,savedText="";
 function putRes(all){let ks=Object.keys(all).sort((a,b)=>b-a);
   for(;;){try{localStorage.setItem("sim-res",JSON.stringify(Object.fromEntries(ks.map(k=>[k,all[k]]))));return}catch(e){if(ks.length<=1)return;ks=ks.slice(0,-1)}}}
-function saveRes(id,x){const all=store.get("sim-res",{});all[id]=x;const ks=Object.keys(all).sort((a,b)=>b-a).slice(0,20);putRes(Object.fromEntries(ks.map(k=>[k,all[k]])))}
+function saveRes(id,x){const all=store.get("sim-res",{});all[id]=x;const ks=Object.keys(all).sort((a,b)=>b-a).slice(0,20);putRes(Object.fromEntries(ks.map(k=>[k,all[k]])));cloudPut(id)}
+/* ---------- 계정 동기화 (Firebase: Google 로그인 + Firestore) ---------- */
+let fbUser=null,fbDb=null;
+function fbLoad(){if(fbLoad.p)return fbLoad.p;const add=src=>new Promise((ok,no)=>{const e=document.createElement("script");e.src=src;e.onload=ok;e.onerror=()=>no(new Error("load"));document.head.appendChild(e)});
+  return fbLoad.p=add("fb/firebase-app-compat.js").then(()=>Promise.all([add("fb/firebase-auth-compat.js"),add("fb/firebase-firestore-compat.js")])).then(()=>{firebase.initializeApp(window.FB_CFG);fbDb=firebase.firestore();return firebase})}
+const fbCol=()=>fbDb.collection("users").doc(fbUser.uid).collection("results");
+const fbSet=()=>fbDb.collection("users").doc(fbUser.uid);
+function cloudPut(id){if(!fbUser||!id)return;const x=store.get("sim-res",{})[id];const meta=store.get("sim-hist",[]).find(e=>e.id==id);if(!x||!meta)return;
+  fbCol().doc(String(id)).set({meta,h:x.h||"",att:x.att||"",text:x.text||"",t:+id}).then(()=>fbStatus("저장됨 ✓")).catch(e=>fbStatus("저장 실패: "+(e.code||e.message)))}
+function fbStatus(t){$("fbStat").textContent=t?"· "+t:""}
+async function cloudPull(){fbStatus("불러오는 중…");
+  const snap=await fbCol().orderBy("t","desc").limit(30).get();
+  const hist=store.get("sim-hist",[]),all=store.get("sim-res",{}),have=new Set(snap.docs.map(d=>d.id));
+  for(const d of snap.docs){const v=d.data();if(!hist.some(e=>e.id==v.t))hist.push(v.meta);all[d.id]={h:v.h,att:v.att,text:v.text}}
+  hist.sort((a,b)=>(b.id||0)-(a.id||0));store.set("sim-hist",hist.slice(0,30));putRes(all);
+  for(const e of hist)if(e.id&&!have.has(String(e.id))&&all[e.id])cloudPut(e.id);
+  const st=(await fbSet().get()).data()||{};
+  $("fbKeys").checked=!!st.syncKeys;
+  if(st.syncKeys){let ch=false;if(st.key&&!store.get("sim-key","")){store.set("sim-key",st.key);ch=true}if(st.oai&&!store.get("sim-oai","")){store.set("sim-oai",st.oai);ch=true}
+    if(ch){$("fbMsg").textContent="계정에 저장된 API 키를 이 기기에 넣었어요. 새로고침하면 적용돼요.";}else if(!st.key&&!st.oai)cloudKeys()}
+  renderHist();fbStatus("동기화됨 ✓")}
+function cloudKeys(){if(!fbUser)return;const on=$("fbKeys").checked;
+  fbSet().set(on?{syncKeys:true,key:store.get("sim-key",""),oai:store.get("sim-oai","")}:{syncKeys:false,key:"",oai:""},{merge:true}).catch(()=>{})}
+function fbUI(){$("syncOff").classList.toggle("hide",!!window.FB_CFG);$("syncOut").classList.toggle("hide",!window.FB_CFG||!!fbUser);$("syncIn").classList.toggle("hide",!fbUser);if(fbUser)$("fbWho").textContent=fbUser.email||"로그인됨"}
+if(window.FB_CFG){fbLoad().then(fb=>{fb.auth().getRedirectResult().catch(e=>{$("fbMsg").textContent="로그인 실패: "+(e.code||e.message)});
+  fb.auth().onAuthStateChanged(u=>{fbUser=u;fbUI();$("fbMsg").textContent="";if(u)cloudPull().catch(e=>fbStatus("불러오기 실패: "+(e.code||e.message)))})}).catch(()=>{$("syncOff").textContent="계정 기능을 불러오지 못했어요. 인터넷 연결을 확인해 주세요."})}
+fbUI();
+$("fbIn").onclick=async()=>{$("fbMsg").textContent="";try{const fb=await fbLoad();const pv=new fb.auth.GoogleAuthProvider();
+  try{await fb.auth().signInWithPopup(pv)}catch(e){if(/popup-blocked|operation-not-supported|web-storage/.test(e.code||""))await fb.auth().signInWithRedirect(pv);else if(!/popup-closed|cancelled-popup/.test(e.code||""))throw e}}
+  catch(e){$("fbMsg").textContent="로그인하지 못했어요: "+(e.code||e.message)}};
+$("fbOut").onclick=async()=>{const fb=await fbLoad();await fb.auth().signOut();$("fbMsg").textContent="로그아웃했어요. 이 기기에 저장된 기록은 그대로 남아 있어요."};
+$("fbKeys").onchange=cloudKeys;
 function openRes(id){const x=store.get("sim-res",{})[id];if(!x)return;
   S=null;resetVid();curRes=+id;savedText=x.text||"";$("result").innerHTML=`<p class="note" style="margin:0 0 10px">📂 지난 채점 결과 · ${esc((store.get("sim-hist",[]).find(e=>e.id==id)||{}).date||"")}</p>`+x.h;resultTabs();
   if(x.att)$("att").innerHTML=x.att;show("vResult")}
@@ -1662,15 +1700,15 @@ $("oaiSave").onclick=async()=>{const k=$("oaiIn").value.trim();if(!/^sk-/.test(k
   $("oaiMsg").textContent="확인 중…";let ok=null;
   try{const r=await fetch("https://api.openai.com/v1/models",{headers:{Authorization:"Bearer "+k}});ok=r.ok?true:r.status===401?false:null}catch(_){ok=null}
   if(ok===false){$("oaiMsg").textContent="키가 올바르지 않아요. 다시 확인해 주세요";return}
-  store.set("sim-oai",k);$("oaiIn").value="";$("oaiMsg").textContent=ok?"연결됨 ✓ · 이제 이 기기의 받아쓰기가 OpenAI로 더 정확해져요":"저장했어요 (연결 확인은 못 했어요 · 인터넷을 확인해 주세요)";
+  store.set("sim-oai",k);cloudKeys();$("oaiIn").value="";$("oaiMsg").textContent=ok?"연결됨 ✓ · 이제 이 기기의 받아쓰기가 OpenAI로 더 정확해져요":"저장했어요 (연결 확인은 못 했어요 · 인터넷을 확인해 주세요)";
   if(!dict){dict=makeNullDict();wireDict(dict);micUI()}oaiUI()};
-$("oaiDel").onclick=()=>{store.set("sim-oai","");ckStop();$("oaiMsg").textContent="키를 지웠어요";oaiUI()};
+$("oaiDel").onclick=()=>{store.set("sim-oai","");cloudKeys();ckStop();$("oaiMsg").textContent="키를 지웠어요";oaiUI()};
 oaiUI();
 $("keySave").onclick=async()=>{const k=$("keyIn").value.trim()||store.get("sim-key","");if(!/^sk-ant-/.test(k)){$("keyMsg").textContent="sk-ant- 로 시작하는 키를 넣어 주세요.";return}
   $("keyMsg").textContent="확인 중…";const s=makeApiSample(k);
-  try{await s("OK라고만 답하세요.",{modelTier:"quick"});store.set("sim-key",k);$("keyIn").value="";$("keyMsg").textContent="연결되었습니다. AI 출제·첨삭·태도 채점을 쓸 수 있어요.";useKey(k)}
+  try{await s("OK라고만 답하세요.",{modelTier:"quick"});store.set("sim-key",k);cloudKeys();$("keyIn").value="";$("keyMsg").textContent="연결되었습니다. AI 출제·첨삭·태도 채점을 쓸 수 있어요.";useKey(k)}
   catch(e){$("keyMsg").textContent="연결 실패: "+(e.message||"오류")}};
-$("keyDel").onclick=()=>{store.set("sim-key","");if(sample&&sample.isKey){sample=null;aiStat("no","AI 연결 안 됨 · claude.ai에서 열거나 API 키를 넣어 주세요")}$("keyMsg").textContent="키를 지웠습니다.";keyUI()};
+$("keyDel").onclick=()=>{store.set("sim-key","");cloudKeys();if(sample&&sample.isKey){sample=null;aiStat("no","AI 연결 안 됨 · claude.ai에서 열거나 API 키를 넣어 주세요")}$("keyMsg").textContent="키를 지웠습니다.";keyUI()};
 /* ---------- claude.ai 밖에서: 브라우저 음성 인식으로 받아쓰기 ---------- */
 const DICT_MSG={nostart:"음성 인식이 시작되지 않아요. 다른 앱이 마이크를 쓰고 있지 않은지 확인하고, 크롬(아이패드는 사파리)으로 다시 열어 주세요.",service:/Mac|iPad|iPhone/i.test(navigator.userAgent)?"애플 기기의 받아쓰기 기능이 꺼져 있어요. Mac: 시스템 설정 → 키보드 → 받아쓰기 켜기 / iPad·iPhone: 설정 → 일반 → 키보드 → 받아쓰기 활성화. 켠 뒤 새로고침해 주세요.":"이 브라우저에서 음성 인식 서비스를 쓸 수 없어요. Chrome으로 열어 주세요.",not_granted:"마이크·음성 인식이 막혀 있어요. 주소창 왼쪽 자물쇠 아이콘에서 마이크를 허용해 주세요.",
   network:"음성 인식 서버에 연결하지 못했어요. 웨일·브레이브 같은 브라우저는 받아쓰기가 안 될 수 있어요. Chrome이나 Edge로 열어 주세요.",
