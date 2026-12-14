@@ -619,7 +619,7 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-const APP_VER="22";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+const APP_VER="23";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
 function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
@@ -1323,6 +1323,7 @@ function cGo(i){if(i<0||i>=C.titles.length||C.phase!=="ans")return;if(cRec){C.ta
   C.cur=i;cRender();cSend();try{P&&P.g.emit("go",{i})}catch(e){}}
 $("cMic").onclick=()=>{if(!dict)return;if(cRec){dict.stop().catch(()=>{});return}dict.start().catch(e=>{$("cInterim").textContent=(e&&e.code)==="not_granted"?"마이크·음성 인식 사용이 거부되었습니다. 브라우저 설정에서 허용해 주세요.":"녹음을 시작하지 못했습니다("+((e&&(e.code||e.message))||"알 수 없음")+"). 다시 눌러 보세요."})};
 $("cAns").oninput=e=>{C.answers[C.cur]=e.target.value;cSend();cStats()};
+hookPaste($("cAns"));hookPaste($("ans"));
 aiFixBtn($("aiFixC"),$("aiFixMsg"),()=>C.answers[C.cur]||"",v=>{C.answers[C.cur]=v;$("cAns").value=v;cSend();cStats()},()=>C.qs[C.cur]||"");
 aiFixBtn($("aiFixH"),$("micState"),()=>S?S.qs[S.shown].ans||"":"",v=>{if(!S)return;S.qs[S.shown].ans=v;$("ans").value=v;stats();renderTabsLite()},()=>S?(S.qs[S.shown].q.question||""):"");
 $("cPrev").onclick=()=>cGo(C.cur-1);$("cNext").onclick=()=>cGo(C.cur+1);
@@ -1575,6 +1576,14 @@ function aiFixBtn(btn,msgEl,get,set,question){let undo=null;btn.onclick=async()=
   try{const out=await aiFixText(t,question());const before=t;if(get()!==before){msgEl.textContent="그사이 답변이 바뀌어서 적용하지 않았어요 · 다시 눌러 주세요";return}
     set(out);undo=before;btn.textContent="↶ 다듬기 전으로";msgEl.textContent="고쳤어요 · 마음에 안 들면 되돌릴 수 있어요"}
   catch(e){msgEl.textContent="⚠ "+((e&&e.message)||"다듬지 못했어요")}finally{btn.disabled=false}}}
+/* ---------- 클로바노트 등에서 복사한 글 붙여넣기: 화자·시간 표시 지우고 한 덩어리로 ---------- */
+function cleanPaste(t){return String(t||"").replace(/\r/g,"").split("\n").map(l=>l.trim())
+  .filter(l=>l&&!/^(참석자|화자|발화자|speaker)\s*\d*\s*(\d{1,2}:)?\d{1,2}:\d{2}$/i.test(l)&&!/^(\d{1,2}:)?\d{1,2}:\d{2}$/.test(l)&&!/^(클로바노트|CLOVA\s*Note|음성 기록|요약|키워드)\b/i.test(l))
+  .map(l=>l.replace(/^(참석자|화자|발화자|speaker)\s*\d*\s*(\d{1,2}:)?\d{1,2}:\d{2}\s*/i,"").replace(/^\[?(\d{1,2}:)?\d{1,2}:\d{2}\]?\s*/,""))
+  .join(" ").replace(/\s{2,}/g," ").trim()}
+function hookPaste(el,after){el.addEventListener("paste",e=>{const t=e.clipboardData&&e.clipboardData.getData("text");if(!t||!/\n|\d:\d\d/.test(t))return;
+  e.preventDefault();const c=fixSTT(cleanPaste(t)),a=el.selectionStart,b=el.selectionEnd,v=el.value;
+  el.value=v.slice(0,a)+(a&&!/\s$/.test(v.slice(0,a))?" ":"")+c+v.slice(b);el.dispatchEvent(new Event("input"));after&&after()})}
 /* ---------- 기기 점검 ---------- */
 $("diagGo").onclick=async()=>{const out=$("diagOut"),lines=[];const ua=navigator.userAgent||"";
   const add=(ok,t)=>{lines.push((ok===true?"✅ ":ok===false?"❌ ":"ℹ️ ")+t);out.innerHTML=lines.map(esc).join("<br>")};
