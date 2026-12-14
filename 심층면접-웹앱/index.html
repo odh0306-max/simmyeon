@@ -403,6 +403,15 @@ button.pri{border-radius:999px}
   </div>
   <div class="bar"><i id="barI"></i></div>
 </header>
+<div id="readyOv" class="pauseov hide"><div><h2 style="margin:0 0 8px">구상 끝!</h2><p style="margin:0 0 6px">이제 녹음 앱(클로바노트 등)에서 <b>녹음을 시작</b>하세요.</p><p class="note" style="margin:0 0 18px">준비되면 아래 버튼을 누르세요. 그때부터 답변 시간 10분이 흐르고 즉답형 문제가 공개됩니다.</p><button class="pri big" id="readyGo">▶ 답변 시작</button></div></div>
+<div id="pasteOv" class="pauseov hide"><div style="max-width:720px;max-height:92vh;overflow:auto;text-align:left">
+  <h2 style="margin:0 0 6px;text-align:center">답변 끝! 받아쓴 글 붙여넣기</h2>
+  <p class="note" style="margin:0 0 12px;text-align:center">녹음 앱을 멈추고 받아쓴 글을 복사해 넣으세요. 화자·시간 표시는 자동으로 지워져요.</p>
+  <b>한 번에 붙여넣기</b> <span class="note">(세 문항을 이어서 말했다면 여기에 · "즉답형"이라는 말을 기준으로 자동으로 나눠요)</span>
+  <textarea id="pasteAll" rows="4" placeholder="여기에 전체를 붙여넣으면 아래 문항 칸으로 나눠 들어가요"></textarea>
+  <div id="pasteQs" style="margin-top:10px"></div>
+  <div class="row" style="justify-content:center;gap:10px;margin-top:14px"><button class="pri big" id="pasteGo">채점하기</button></div>
+</div></div>
 <div id="pauseOv" class="pauseov hide"><div><h2 style="margin:0 0 6px">일시정지</h2><p class="note" style="margin:0 0 4px" id="pausePh"></p><p style="font-size:34px;font-weight:800;margin:4px 0 18px" id="pauseLeft"></p><div class="row" style="justify-content:center;gap:10px"><button class="pri" id="resumeBtn">▶ 계속하기</button><button id="quitBtn2">그만두고 나가기</button></div><p class="note" style="margin-top:14px">멈춘 동안은 시간이 흐르지 않고, 문제도 가려집니다.</p></div></div>
 
 <main class="wrap">
@@ -423,6 +432,7 @@ button.pri{border-radius:999px}
           </select></label></div>
       <select id="src" class="hide" aria-hidden="true"><option value="ai">AI 새 문항 생성</option><option value="bank">내장 문제은행</option></select>
       <select id="mode" class="hide" aria-hidden="true"><option value="real">실전</option><option value="free">연습</option></select>
+      <label class="note" style="display:flex;gap:8px;align-items:center;justify-content:center;margin:4px 0 10px"><input type="checkbox" id="extRec"> 클로바노트 등으로 녹음 (답변 시작 전 대기 · 끝나고 붙여넣기)</label>
       <button class="pri big gobtn" id="go">모의고사 시작</button>
       <p class="note" id="genMsg" style="text-align:center;margin:8px 0 0"></p>
       <p class="err" id="genErr"></p>
@@ -619,7 +629,7 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-const APP_VER="23";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+const APP_VER="24";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
 function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
@@ -728,6 +738,29 @@ function startPhase(p){
   if(p==="ans"&&!(P&&P.role==="host"&&P.peer))judgesOn();else judgesOff();renderTabs();renderPaper();clearInterval(tick);tick=setInterval(upd,250);upd();hostSync();
 }
 function fmtT(v){return String(Math.floor(v/60)).padStart(2,"0")+":"+String(Math.floor(v%60)).padStart(2,"0")}
+/* ---------- 외부 녹음(클로바노트 등) 모드: 답변 전 대기 · 끝나고 붙여넣기 ---------- */
+const extOn=()=>$("extRec").checked;
+$("extRec").checked=store.get("sim-ext",false);$("extRec").onchange=()=>store.set("sim-ext",$("extRec").checked);
+function goAnswer(){if(!S||S.phase!=="prep")return;if(!extOn()){startPhase("ans");return}
+  if(S.readyAt)return;S.readyAt=Date.now();clearInterval(tick);document.body.classList.remove("padBig");$("readyOv").classList.remove("hide")}
+$("readyGo").onclick=()=>{if(!S||!S.readyAt)return;S.t0+=Date.now()-S.readyAt;S.readyAt=0;$("readyOv").classList.add("hide");startPhase("ans")};
+function showPaste(){if(!S)return;S.pasteAt=Date.now();clearInterval(tick);if(recOn&&dict)dict.stop().catch(()=>{});
+  $("pasteAll").value="";$("pasteQs").innerHTML=S.qs.map((q,i)=>`<div style="margin-top:8px"><b>${esc(q.title)}</b><textarea data-i="${i}" rows="4" placeholder="${esc(q.title)} 답변"></textarea></div>`).join("");
+  $("pasteQs").querySelectorAll("textarea").forEach(t=>{t.value=S.qs[+t.dataset.i].ans||"";hookPaste(t)});hookPaste($("pasteAll"),splitPaste);
+  $("pasteOv").classList.remove("hide")}
+function splitPaste(){const t=fixSTT($("pasteAll").value.trim());if(!t)return;const boxes=[...$("pasteQs").querySelectorAll("textarea")];
+  const cut=[];const re=/즉답형/g;let m;while((m=re.exec(t)))cut.push(m.index);
+  let parts=[t];if(cut.length){const starts=[0];
+    for(const c of cut){const bf=t.slice(0,c);let st=Math.max(bf.lastIndexOf(". "),bf.lastIndexOf("? "),bf.lastIndexOf("! "),bf.lastIndexOf("다 "));st=st<0?c:st+2;
+      if(st>starts[starts.length-1]+10)starts.push(st);if(starts.length===boxes.length)break}
+    parts=starts.map((st,i)=>t.slice(st,starts[i+1]).trim())}
+  boxes.forEach((b,i)=>{b.value=parts[i]||""});$("pasteAll").value="";$("pasteAll").placeholder="나눠 넣었어요 · 아래 칸에서 확인하고 고쳐 주세요"}
+$("pasteAll").addEventListener("paste",()=>setTimeout(splitPaste,0));
+$("pasteGo").onclick=()=>{if(!S)return;const used=(S.pasteAt-S.ansStart)/1000;
+  $("pasteQs").querySelectorAll("textarea").forEach(t=>{S.qs[+t.dataset.i].ans=t.value.trim()});
+  const tot=S.qs.reduce((a,q)=>a+q.ans.replace(/\s/g,"").length,0)||1;
+  for(const q of S.qs)if(!(q.talk>0)&&q.ans)q.talk=used*q.ans.replace(/\s/g,"").length/tot;
+  S.ansStart+=Date.now()-S.pasteAt;S.pasted=true;$("pasteOv").classList.add("hide");$("ans").value=S.qs[S.shown].ans;finish()};
 function pauseExam(){if(!S||S.paused||!["prep","ans"].includes(S.phase))return;S.paused=Date.now();clearInterval(tick);
   S.wasRec=!!(recOn&&dict);if(S.wasRec)dict.stop().catch(()=>{});
   try{camRec&&camRec.state==="recording"&&camRec.pause()}catch(_){}judgesOff();
@@ -741,7 +774,7 @@ function resumeExam(){if(!S||!S.paused)return;const d=Date.now()-S.paused;S.phas
   $("pauseOv").classList.add("hide");clearInterval(tick);tick=setInterval(upd,250);upd();hostSync();if(S.phase==="prep")requestAnimationFrame(sizePad)}
 function quitExam(){if(!S||S.phase==="done")return;ask("시험을 그만둘까요?","채점하지 않고 처음 화면으로 돌아갑니다. 쓴 답변과 구상지는 저장되지 않아요.",()=>{
   clearInterval(tick);judgesOff();if(recOn&&dict)dict.stop().catch(()=>{});camStop();
-  S=null;$("pauseOv").classList.add("hide");$("clock").classList.add("hide");$("barI").style.width="0";document.body.classList.remove("padBig");
+  S=null;$("pauseOv").classList.add("hide");$("readyOv").classList.add("hide");$("pasteOv").classList.add("hide");$("clock").classList.add("hide");$("barI").style.width="0";document.body.classList.remove("padBig");
   if(P&&P.role==="host")try{P.g.emit("state",{phase:"wait",free:false,left:0,cur:0,titles:[],qs:[]})}catch(e){}
   show("vStart")})}
 $("pauseBtn").onclick=pauseExam;$("resumeBtn").onclick=resumeExam;$("quitBtn").onclick=quitExam;$("quitBtn2").onclick=quitExam;
@@ -753,9 +786,9 @@ function upd(){if(P&&P.role==="host"&&Date.now()-lastSync>3000)hostSync();
   $("time").classList.toggle("low",!free&&left<=60);
   $("barI").style.width=free?"0":Math.min(100,el/lim*100)+"%";
   if(S.phase==="ans")stats();
-  if(!free&&left<=0){if(S.phase==="prep")startPhase("ans");else finish()}
+  if(!free&&left<=0){if(S.phase==="prep")goAnswer();else finish()}
 }
-$("skip").onclick=()=>{if(!S)return;if(S.phase==="prep")startPhase("ans");else ask("답변을 종료할까요?","지금까지 기록된 답변으로 채점합니다.",finish)};
+$("skip").onclick=()=>{if(!S)return;if(S.phase==="prep")goAnswer();else ask("답변을 종료할까요?","지금까지 기록된 답변으로 채점합니다.",finish)};
 $("memo").oninput=e=>{if(S)S.memo=e.target.value};
 function renderTabs(){
   const locked=i=>S.phase==="prep"&&i>0;
@@ -920,7 +953,7 @@ function localScore(q){
 }
 
 async function finish(){
-  if(!S||S.phase==="done"||S.finishing)return;S.finishing=true;clearInterval(tick);judgesOff();
+  if(!S||S.phase==="done"||S.finishing)return;if(extOn()&&S.phase==="ans"&&!S.pasted){if(!S.pasteAt)showPaste();return}S.finishing=true;clearInterval(tick);judgesOff();
   const camP=camStop();
   if(recOn&&dict){try{await dict.stop()}catch(e){}}
   if(OX.ck||OX.last){$("micState").textContent="정확한 받아쓰기를 마무리하는 중…";await oxFlush()}
