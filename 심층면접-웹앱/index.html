@@ -192,9 +192,13 @@ body.padBig .pad canvas{height:calc(100vh - 96px)}
 body.padBig #memo{min-height:calc(100vh - 80px)}
 /* 구상 시간: 문제와 구상지를 한 화면에 (스크롤 없이) */
 body.prepMode{overflow:hidden;overscroll-behavior:none}
-body.prepMode #vExam .grid{height:calc(100dvh - var(--examTop,200px) - 10px);align-items:stretch;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}
-body.prepMode #paper{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:18px 20px 22px;min-height:0;font-size:15px}
-body.prepMode #paper .q{font-size:15.5px;line-height:1.7}
+body.prepMode #vExam .grid{height:calc(100dvh - var(--examTop,200px) - 10px);align-items:stretch;gap:14px;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr)}
+body.prepMode #paper{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:12px 14px;min-height:0}
+body.prepMode #paper h2{font-size:calc(var(--pf,15px)*1.15);margin:0 0 4px}
+body.prepMode #paper .box{font-size:var(--pf,15px);line-height:1.5;padding:10px 12px}
+body.prepMode #paper .box p{margin:2px 0}body.prepMode #paper .box p[style]{margin-bottom:4px!important}
+body.prepMode #paper .box .st{margin:6px auto 3px;font-size:var(--pf,15px)}
+body.prepMode #paper .q{font-size:calc(var(--pf,15px)*1.05);line-height:1.5;margin:8px 0 0;font-weight:700}
 body.prepMode #side{display:flex;flex-direction:column;min-height:0}
 body.prepMode #memoWrap{flex:1;display:flex;flex-direction:column;min-height:0}
 body.prepMode #padWrap{flex:1;display:flex;flex-direction:column;min-height:0}
@@ -208,8 +212,17 @@ body.prepMode .tools{gap:4px;margin:8px 0 6px}
 body.prepMode .tool{padding:0 9px;min-height:38px}
 body.prepMode .wbox input{width:80px}
 @media(max-width:900px),(orientation:portrait) and (max-width:1100px){
-  body.prepMode #vExam .grid{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,42fr) minmax(0,58fr)}}
-#bigClock{display:none;font-weight:700;margin-right:8px}body.padBig #bigClock{display:inline}
+  body.prepMode #vExam .grid{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,50fr) minmax(0,50fr)}}
+/* 시험 중 타이머: 항상 위에 고정, 크게, 남은 시간에 따라 색 */
+body.inExam header{position:sticky;top:0;z-index:30}
+body.inExam .time{font-size:40px!important;padding:6px 18px!important;min-width:4.2em;text-align:center}
+body.inExam .phase{font-size:16px!important;font-weight:700}
+.time.warn{background:#fff4d6!important;color:#b45309!important}
+.time.low{background:#fee2e2!important;color:#b91c1c!important;animation:tpulse 1s ease-in-out infinite}
+@keyframes tpulse{50%{transform:scale(1.06)}}
+@media(prefers-reduced-motion:reduce){.time.low{animation:none}}
+@media(max-width:900px){body.inExam .top h1{font-size:18px}body.inExam .top .sub{display:none}body.inExam .clock{gap:6px}body.inExam .clock button{min-height:38px;padding:0 10px;font-size:14px}}
+#bigClock{display:none;font-weight:800;margin-right:8px;font-size:22px;font-variant-numeric:tabular-nums;background:var(--paper2);padding:2px 12px;border-radius:999px}body.padBig #bigClock{display:inline}
 .edhead{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
 .legend{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);flex-wrap:wrap}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:6px}
@@ -772,7 +785,7 @@ let S=null; // 현재 세션
 let sample=null, dict=null, recOn=false, recStart=0, lastResult=null;
 
 let samplePending=true,aiErr="";
-const APP_VER="33";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
+const APP_VER="34";const STANDALONE=/^(https?:|file:)$/.test(location.protocol)&&!/claude/i.test(location.hostname);
 function claudeReady(ms){return new Promise(ok=>{if(STANDALONE&&!window.claude)return ok(false);const t0=Date.now();(function w(){if(window.claude&&window.claude.use)return ok(true);if(Date.now()-t0>ms)return ok(false);setTimeout(w,100)})()})}
 async function getSample(){if(sample)return sample;if(await claudeReady(4000)){try{sample=await window.claude.use("sample")}catch(e){sample=null}}if(!sample){const k=store.get("sim-key","");if(k)sample=makeApiSample(k)}return sample}
 function aiStat(state,msg){const el=$("aiStat");if(!el)return;el.className="aistat "+state;$("aiTxt").textContent=msg;$("aiTest").classList.toggle("hide",state!=="ok"&&state!=="warn")}
@@ -861,9 +874,13 @@ async function callJSON(prompt,tier){
 
 /* ---------- 시험 진행 ---------- */
 function fitExam(){if(!document.body.classList.contains("prepMode"))return;window.scrollTo(0,0);requestAnimationFrame(()=>{const g=$("vExam").querySelector(".grid");if(!g)return;
-  document.documentElement.style.setProperty("--examTop",Math.round(g.getBoundingClientRect().top)+"px");requestAnimationFrame(sizePad)})}
+  document.documentElement.style.setProperty("--examTop",Math.round(g.getBoundingClientRect().top)+"px");fitPaper();requestAnimationFrame(sizePad)})}
+/* 문제 전체가 스크롤 없이 보이도록 글자 크기를 자동으로 맞춤 (10.5~18px) */
+function fitPaper(){const el=$("paper"),root=document.documentElement;if(!el||!el.clientHeight)return;
+  const fits=v=>{root.style.setProperty("--pf",v+"px");return el.scrollHeight<=el.clientHeight+1};
+  if(fits(18))return;let lo=10.5,hi=18;if(!fits(lo))return;for(let i=0;i<8;i++){const m=(lo+hi)/2;if(fits(m))lo=m;else hi=m}fits(Math.floor(lo*10)/10)}
 for(const ev of["resize","orientationchange"])window.addEventListener(ev,()=>setTimeout(fitExam,60));
-function show(v){if(v!=="vExam")document.body.classList.remove("prepMode");if(v!=="vExam"&&document.body.classList.contains("padBig")){document.body.classList.remove("padBig");$("mBig").textContent="⤢ 크게"}for(const id of["vStart","vExam","vResult"])$(id).classList.toggle("hide",id!==v);window.scrollTo(0,0)}
+function show(v){if(v!=="vExam")document.body.classList.remove("prepMode");document.body.classList.toggle("inExam",v==="vExam");if(v!=="vExam"&&document.body.classList.contains("padBig")){document.body.classList.remove("padBig");$("mBig").textContent="⤢ 크게"}for(const id of["vStart","vExam","vResult"])$(id).classList.toggle("hide",id!==v);window.scrollTo(0,0)}
 $("go").onclick=async()=>{
   $("go").disabled=true;$("genErr").textContent="";
   const set=await generate();$("go").disabled=false;$("genMsg").textContent="";
@@ -941,7 +958,7 @@ function upd(){if(P&&P.role==="host"&&Date.now()-lastSync>3000)hostSync();
   const free=S.mode==="free";const left=free?el:Math.max(0,lim-el);
   const m=Math.floor(left/60),s=Math.floor(left%60);
   $("time").textContent=(free?"+":"")+String(m).padStart(2,"0")+":"+String(s).padStart(2,"0");
-  $("time").classList.toggle("low",!free&&left<=60);
+  $("time").classList.toggle("low",!free&&left<=60);$("time").classList.toggle("warn",!free&&left>60&&left<=120);
   $("barI").style.width=free?"0":Math.min(100,el/lim*100)+"%";
   if(S.phase==="ans")stats();
   if(!free&&left<=0){if(S.phase==="prep")goAnswer();else finish()}
